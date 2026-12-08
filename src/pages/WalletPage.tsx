@@ -6,11 +6,12 @@ import {
   Sparkles,
   Clock,
   AlertTriangle,
+  PartyPopper,
   History,
   Trash2,
   X,
   ChevronDown,
-  Sprout,
+  Info,
 } from 'lucide-react';
 import { useEco } from '@/context/EcoContext';
 import { today } from '@/lib/supabase';
@@ -34,7 +35,7 @@ import {
 type Unit = 'lang' | 'gram';
 
 export default function WalletPage() {
-  const { profile, account, addCo2 } = useEco();
+  const { profile, account, addCo2, settlementNotice, dismissSettlementNotice } = useEco();
   const [selectedMode, setSelectedMode] = useState(TRANSPORT_MODES[0].id);
   const [km, setKm] = useState('');
   const [selectedFood, setSelectedFood] = useState(FOOD_ITEMS[0].id);
@@ -53,8 +54,8 @@ export default function WalletPage() {
   }, []);
 
   useEffect(() => {
-    const t = setInterval(() => setNowTs(Date.now()), 1000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setNowTs(Date.now()), 1000);
+    return () => clearInterval(timer);
   }, []);
 
   const pct = Math.min(100, (profile.co2Today / DAILY_LIMIT_KG) * 100);
@@ -98,8 +99,8 @@ export default function WalletPage() {
     setKm('');
     flash(
       kg === 0
-        ? `Tuyệt vời! ${kmNum}km ${mode.label} không thêm gánh nặng cho Ví Xám 🌱`
-        : `Ví Xám +${kg.toFixed(2)}kg CO2 từ ${mode.label}`,
+        ? `Tuyệt vời! ${kmNum}km ${mode.label} không xả tí CO2 nào 🌱`
+        : `+${kg.toFixed(2)}kg CO2 vào Ví Xám từ ${mode.label}`,
     );
   };
 
@@ -121,7 +122,7 @@ export default function WalletPage() {
       }),
     );
     setFoodQty('');
-    flash(`${selectedFoodItem.emoji} ${selectedFoodItem.label}: +${kg.toFixed(2)}kg vào Ví Xám`);
+    flash(`${selectedFoodItem.emoji} ${selectedFoodItem.label}: +${kg.toFixed(2)}kg CO2`);
   };
 
   const addPower = async () => {
@@ -141,7 +142,7 @@ export default function WalletPage() {
       }),
     );
     setHours('');
-    flash(`${selectedApplianceItem.emoji} ${selectedApplianceItem.label}: +${kg.toFixed(2)}kg vào Ví Xám`);
+    flash(`${selectedApplianceItem.emoji} ${selectedApplianceItem.label}: +${kg.toFixed(2)}kg CO2`);
   };
 
   const deleteEntry = async (entryId: string, co2Kg: number) => {
@@ -150,7 +151,7 @@ export default function WalletPage() {
     flash('Đã xóa mục nhập sai');
   };
 
-  // Countdown to 00:00 auto-settlement
+  // Đếm ngược tới 00:00 tự động chốt sổ
   const midnight = new Date();
   midnight.setHours(24, 0, 0, 0);
   const msLeft = Math.max(0, midnight.getTime() - nowTs);
@@ -161,17 +162,15 @@ export default function WalletPage() {
 
   return (
     <div className="px-4 pt-6 space-y-5">
-      <header className="text-center space-y-1.5">
+      <header className="text-center">
         <h1 className="font-hand text-3xl font-bold text-[#4A3F35]">
-          🩶 Ví Xám của bạn
+          🌫️ Ví Xám của bạn
         </h1>
-        <p className="text-[11px] text-[#6E5C4A] max-w-xs mx-auto leading-snug">
-          Ví Xám là nơi ghi lại lượng khí thải CO₂ bạn đã thải ra trong ngày (hạn mức tối đa {DAILY_LIMIT_KG} kg) — giữ ví càng nhẹ, bạn càng nhận nhiều Điểm Xanh!
+        <p className="text-xs text-[#6E5C4A] mt-1 max-w-xs mx-auto leading-relaxed">
+          Ví Xám là nơi lưu lượng carbon (CO₂) bạn đã thải ra trong ngày — giữ dưới{' '}
+          <b>{DAILY_LIMIT_KG} kg</b> để bảo vệ <b>Điểm Xanh ({account.greenPoints})</b> &{' '}
+          <b>Chuỗi ({account.greenDays} ngày)</b>!
         </p>
-        <div className="inline-flex items-center gap-1.5 bg-[#D9F0C5] border-2 border-[#4A3F35] rounded-full px-3 py-1 text-xs font-bold text-[#4A3F35]">
-          <Sprout size={14} className="text-[#4A7B3A]" />
-          Bạn đang có: {account.greenPoints.toLocaleString('vi')} Điểm Xanh · 🔥 {account.greenDays} ngày chuỗi
-        </div>
       </header>
 
       {/* Progress bar */}
@@ -182,7 +181,9 @@ export default function WalletPage() {
               {profile.co2Today.toFixed(2)}
               <span className="text-lg ml-1">kg</span>
             </p>
-            <p className="text-xs text-[#8B7B6B] mt-1">Đang nằm trong Ví Xám hôm nay</p>
+            <p className="text-xs text-[#8B7B6B] mt-1">
+              Bạn đang có {profile.co2Today.toFixed(2)} / {DAILY_LIMIT_KG} kg CO₂ trong Ví Xám
+            </p>
           </div>
           <span
             className={`font-hand text-sm px-3 py-1 rounded-full border-2 border-[#4A3F35] ${
@@ -194,66 +195,32 @@ export default function WalletPage() {
             }`}
           >
             {profile.co2Today <= SOFT_LIMIT_KG
-              ? 'Ví đang nhẹ lắm!'
+              ? 'Ví Xám đang nhẹ!'
               : profile.co2Today <= DAILY_LIMIT_KG
-                ? 'Gần đầy Ví Xám'
-                : 'Tràn Ví Xám rồi!'}
+                ? 'Gần chạm hạn mức'
+                : 'Ví Xám quá tải!'}
           </span>
         </div>
         <div className="h-6 rounded-full border-2 border-[#4A3F35] bg-[#E6E2DA] overflow-hidden relative">
           <div
             className={`h-full rounded-full transition-all duration-700 ${
               profile.co2Today <= SOFT_LIMIT_KG
-                ? 'bg-[#94A3B8]'
+                ? 'bg-[#8E9B97]'
                 : profile.co2Today <= DAILY_LIMIT_KG
-                  ? 'bg-[#F5C97B]'
-                  : 'bg-[#E88B6F]'
+                  ? 'bg-[#D99B52]'
+                  : 'bg-[#E86A5B]'
             }`}
             style={{ width: `${pct}%` }}
           />
           <span className="absolute inset-0 flex items-center justify-center text-[11px] font-bold text-[#4A3F35]">
-            {pct.toFixed(0)}% sức chứa Ví Xám ({DAILY_LIMIT_KG}kg)
+            {pct.toFixed(0)}% hạn mức Ví Xám
           </span>
         </div>
         {profile.co2Today > SOFT_LIMIT_KG && (
           <p className="mt-3 text-xs bg-[#FCE8B8] border-2 border-[#4A3F35] rounded-xl p-2 flex items-start gap-2">
             <AlertTriangle size={16} className="shrink-0 mt-0.5 text-[#B07B3A]" />
-            Ví Xám đã vượt 4kg rồi. Nếu đi thêm bằng xe xăng sẽ dễ tràn 5,5kg lúc 00:00 — thử chuyển sang buýt điện hoặc xe đạp cho đoạn đường ngắn nhé!
-          </p>
-        )}
-      </section>
-
-      {/* Auto 00:00 Settlement Status Card */}
-      <section className="card-paper p-4 space-y-2.5 bg-[#F6F4EF]">
-        <div className="flex items-center justify-between">
-          <h2 className="font-hand text-xl font-bold flex items-center gap-2 text-[#4A3F35]">
-            <Clock size={20} className="text-[#64748B]" /> Tự động chốt sổ lúc 00:00
-          </h2>
-          <span className="font-mono text-xs font-bold bg-[#FFFDF6] border-2 border-[#4A3F35] px-2.5 py-1 rounded-lg">
-            ⏳ {countdown}
-          </span>
-        </div>
-        <p className="text-xs text-[#6E5C4A] leading-relaxed">
-          Hệ thống sẽ tự động khóa sổ ngay khi qua <b>00:00</b> mỗi đêm. Hãy nhập đủ hoạt động trong ngày để giữ chuỗi xanh cá nhân & Chuỗi Đồng Hành!
-        </p>
-        <div
-          className={`text-xs border-2 border-[#4A3F35] rounded-xl p-2.5 font-bold ${
-            todayEntries.entries.length === 0
-              ? 'bg-[#FFF3DC] text-[#6E5C4A]'
-              : profile.co2Today <= DAILY_LIMIT_KG
-                ? 'bg-[#D9F0C5] text-[#3B662C]'
-                : 'bg-[#F7C4B8] text-[#8F3A26]'
-          }`}
-        >
-          {todayEntries.entries.length === 0
-            ? '📝 Chưa có hoạt động nào hôm nay — nhập ít nhất 1 mục để 00:00 tính ngày xanh nhé!'
-            : profile.co2Today <= DAILY_LIMIT_KG
-              ? `✨ Dự kiến 00:00: Đạt chuẩn xanh! Tự cộng +${10 + Math.round((DAILY_LIMIT_KG - profile.co2Today) * 2)} Điểm Xanh & +1 Chuỗi ngày xanh.`
-              : '⚠️ Cảnh báo 00:00: Ví Xám đang vượt 5,5kg — qua 0h sẽ reset chuỗi và phạt Quán ăn ngày mai!'}
-        </div>
-        {profile.penaltyActive && (
-          <p className="text-xs bg-[#F7C4B8] border-2 border-[#4A3F35] rounded-xl p-2">
-            😔 Hôm qua Ví Xám bị tràn nên hôm nay Quán ăn đang chịu phạt. Hôm nay giữ dưới 5,5kg để gỡ phạt vào 00:00 nhé!
+            Ví Xám đã vượt 4kg rồi. Nếu đi thêm bằng xe xăng sẽ vượt 5,5kg và qua 00:00
+            quán ăn sẽ bị phạt — thử chuyển sang buýt điện hoặc xe đạp nhé!
           </p>
         )}
       </section>
@@ -460,6 +427,47 @@ export default function WalletPage() {
         <RouteSuggestion co2Today={profile.co2Today} />
       </section>
 
+      {/* Auto-settle at 00:00 info card */}
+      <section className="card-paper p-4 space-y-2.5 bg-[#FFF6E5]">
+        <div className="flex items-center justify-between">
+          <h2 className="font-hand text-xl font-bold flex items-center gap-2">
+            <Clock size={20} className="text-[#B07B3A]" /> Tự động chốt sổ lúc 00:00
+          </h2>
+          <span className="font-mono text-xs font-bold bg-[#FCE8B8] border-2 border-[#4A3F35] px-2.5 py-1 rounded-full">
+            Còn {countdown}
+          </span>
+        </div>
+        <p className="text-xs text-[#6E5C4A] leading-relaxed">
+          Hệ thống sẽ tự động khóa sổ khi bước sang <b>00:00</b> ngày mới. Nếu Ví Xám
+          hôm nay có ghi nhận và không vượt <b>{DAILY_LIMIT_KG}kg CO₂</b>, bạn sẽ tự
+          động nhận <b>+15 Điểm Xanh</b> và cộng <b>+1 Chuỗi ngày</b> (kể cả Chuỗi Đồng
+          Hành).
+        </p>
+        <div
+          className={`text-xs rounded-xl border-2 border-[#4A3F35] p-2.5 flex items-start gap-2 ${
+            profile.co2Today > DAILY_LIMIT_KG
+              ? 'bg-[#F7C4B8]'
+              : todayEntries.entries.length === 0
+                ? 'bg-[#EFECE6]'
+                : 'bg-[#D9F0C5]'
+          }`}
+        >
+          <Info size={15} className="shrink-0 mt-0.5" />
+          <span>
+            {profile.co2Today > DAILY_LIMIT_KG
+              ? 'Dự kiến lúc 00:00: Vượt hạn mức 5,5kg — chuỗi sẽ reset và Quán ăn sẽ bị phạt vào ngày mai!'
+              : todayEntries.entries.length === 0
+                ? 'Hôm nay Ví Xám chưa có nhật ký nào — hãy ghi nhận ít nhất 1 hoạt động để giữ chuỗi nhé!'
+                : 'Dự kiến lúc 00:00: Đạt chuẩn xanh! Sẵn sàng cộng +15 Điểm Xanh & +1 Chuỗi.'}
+          </span>
+        </div>
+        {profile.penaltyActive && (
+          <p className="text-xs bg-[#F7C4B8] border-2 border-[#4A3F35] rounded-xl p-2 font-bold text-[#8C2D19]">
+            😔 Hôm qua Ví Xám vượt hạn mức nên hôm nay quán đang bị phạt. Giữ xanh hôm nay để gỡ phạt lúc 00:00 nhé!
+          </p>
+        )}
+      </section>
+
       {/* Toast */}
       {toast && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-28 z-50 animate-pop-in">
@@ -471,6 +479,54 @@ export default function WalletPage() {
 
       {/* History modal */}
       {historyOpen && <HistoryModal onClose={() => setHistoryOpen(false)} />}
+
+      {/* Auto-settlement overnight result modal */}
+      {settlementNotice && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-6"
+          onClick={dismissSettlementNotice}
+        >
+          <div
+            className="card-paper p-6 text-center max-w-xs w-full animate-pop-in bg-[#FFF9EC]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {settlementNotice.passed ? (
+              <>
+                <PartyPopper size={48} className="mx-auto text-[#7FB069]" />
+                <h3 className="font-hand text-2xl font-bold mt-2">
+                  Chốt sổ 00:00 thành công!
+                </h3>
+                <p className="text-sm mt-1">
+                  Ngày {settlementNotice.day}, Ví Xám của bạn chỉ có{' '}
+                  <b>{settlementNotice.co2.toFixed(2)}kg CO₂</b> (trong hạn mức 5,5kg).
+                </p>
+                <div className="mt-3 bg-[#D9F0C5] border-2 border-[#4A3F35] rounded-xl p-2.5 text-xs font-bold space-y-1">
+                  <p>🌿 +{settlementNotice.pointsDelta} Điểm Xanh</p>
+                  <p>🔥 Chuỗi cá nhân: {settlementNotice.newStreak} ngày</p>
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="text-5xl">🌫️</span>
+                <h3 className="font-hand text-2xl font-bold mt-2">
+                  Tổng kết 00:00 hôm qua
+                </h3>
+                <p className="text-sm mt-1">
+                  {settlementNotice.co2 > DAILY_LIMIT_KG
+                    ? `Ví Xám ngày ${settlementNotice.day} chạm ${settlementNotice.co2.toFixed(2)}kg CO₂ (vượt 5,5kg). Chuỗi đã reset và quán ăn bị phạt hôm nay!`
+                    : `Ngày ${settlementNotice.day} bạn chưa ghi nhận hoạt động nào nên chuỗi tạm reset về 0. Hôm nay cùng bắt đầu lại nhé!`}
+                </p>
+              </>
+            )}
+            <button
+              onClick={dismissSettlementNotice}
+              className="btn-sketch bg-[#F5C97B] font-hand font-bold text-lg px-8 mt-4"
+            >
+              Đã rõ!
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -502,7 +558,7 @@ function TodayLogSection({
                   {e.detail}
                 </p>
                 <p className="text-[10px] text-[#8B7B6B]">
-                  {e.label} · +{e.co2Kg.toFixed(2)}kg Ví Xám ·{' '}
+                  {e.label} · {e.co2Kg.toFixed(2)}kg CO2 ·{' '}
                   {new Date(e.createdAt).toLocaleTimeString('vi-VN', {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -633,7 +689,9 @@ function HistoryModal({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="space-y-1.5">
-            <p className="text-xs font-bold text-[#6E5C4A]">Bấm vào từng ngày để xem chi tiết:</p>
+            <p className="text-xs font-bold text-[#6E5C4A]">
+              Bấm vào từng ngày để xem chi tiết:
+            </p>
             {records
               .slice()
               .reverse()
@@ -784,30 +842,32 @@ function RouteSuggestion({ co2Today }: { co2Today: number }) {
           <p className="font-bold">🏍️ Xe máy xăng ({distanceKm}km)</p>
           <p>⏱ ~{gasMin.toFixed(0)} phút</p>
           <p>💸 ~{gasFuelCost.toLocaleString('vi')}đ xăng</p>
-          <p>💨 +{gasCo2.toFixed(2)}kg Ví Xám</p>
+          <p>💨 {gasCo2.toFixed(2)}kg CO2</p>
           <p className="font-bold text-[#B05B3A]">⏰ Kịp giờ: 85%</p>
         </div>
         <div className="rounded-xl border-2 border-[#4A3F35] bg-[#D9F0C5] p-2.5">
           <p className="font-bold">🚎 Buýt điện ({distanceKm}km)</p>
           <p>⏱ ~{ebusMin.toFixed(0)} phút (chờ xe)</p>
           <p>💸 ~{ebusCost.toLocaleString('vi')}đ vé</p>
-          <p>💨 +{ebusCo2.toFixed(2)}kg Ví Xám</p>
+          <p>💨 {ebusCo2.toFixed(2)}kg CO2</p>
           <p className="font-bold text-[#4A7B3A]">⏰ Kịp giờ: 70%</p>
         </div>
       </div>
       <p className="text-xs leading-relaxed">
-        Chuyển sang <b>buýt điện</b> cho chặng này bạn giảm được{' '}
-        <b>{(gasCo2 - ebusCo2).toFixed(2)}kg CO2</b> cho Ví Xám và tiết kiệm{' '}
-        <b>{(gasFuelCost - ebusCost).toLocaleString('vi')}đ</b>, chỉ chậm hơn khoảng{' '}
-        <b>{(ebusMin - gasMin).toFixed(0)} phút</b> — nhớ xuất phát sớm nhé!
+        Chuyển sang <b>buýt điện</b> cho chặng này bạn tiết kiệm{' '}
+        <b>{(gasCo2 - ebusCo2).toFixed(2)}kg CO2</b> và{' '}
+        <b>{(gasFuelCost - ebusCost).toLocaleString('vi')}đ</b>, nhưng chậm hơn
+        khoảng <b>{(ebusMin - gasMin).toFixed(0)} phút</b> — nhớ xuất phát sớm
+        nhé!
       </p>
       <p className="text-xs leading-relaxed">
         Nếu quãng đường ngắn dưới 3km, <b>xe đạp</b> chỉ tốn ~{bikeMin.toFixed(0)}{' '}
-        phút/3km, 0đ tiền xe, 0kg khí thải, còn rèn sức khỏe nữa!
+        phút/3km, 0đ tiền xe, 0kg CO2, còn rèn sức khỏe nữa!
       </p>
       {co2Today > SOFT_LIMIT_KG && (
         <p className="text-xs bg-[#FCE8B8] border-2 border-[#4A3F35] rounded-xl p-2">
-          💡 Mẹo nhẹ nhàng: hôm nay Ví Xám hơi nặng rồi, các điểm đến gần đây thử đi bộ hoặc xe đạp để lì xì cho Trái Đất một hơi thở nhé!
+          💡 Mẹo nhẹ nhàng: hôm nay Ví Xám hơi nặng rồi, các điểm đến gần đây
+          thử đi bộ hoặc xe đạp để lì xì cho Trái Đất một hơi thở nhé!
         </p>
       )}
     </div>
