@@ -8,18 +8,12 @@ import {
   type ReactNode,
 } from 'react';
 import { supabase, today } from '@/lib/supabase';
-import {
-  DEFAULT_GAME_STATE,
-  FIXED_GAME_STATE_ID,
-  MAX_GAME_LEVEL,
-  xpNeededForLevel,
-  type GameStateData,
-} from '@/lib/gameTypes';
+import { DEFAULT_GAME_STATE, FIXED_GAME_STATE_ID, type GameStateData } from '@/lib/gameTypes';
 import { getDay, markCheckedIn } from '@/lib/history';
 import {
-  loadLocalAccount,
+  getLocalAccount,
+  recordCompanionGreenDay,
   syncAccountToCloud,
-  recordGreenDayForCompanions,
   type PlayerAccount,
 } from '@/lib/playerProfile';
 import { DAILY_LIMIT_KG } from '@/data/constants';
@@ -32,11 +26,11 @@ export interface EcoProfile {
   gameStars: number;
 }
 
-export interface AutoSettlementSummary {
-  settledDay: string;
-  co2Kg: number;
-  status: 'green' | 'over' | 'empty';
-  pointsEarned: number;
+export interface SettlementNotice {
+  day: string;
+  co2: number;
+  passed: boolean;
+  pointsDelta: number;
   newStreak: number;
 }
 
@@ -45,146 +39,116 @@ interface EcoContextValue {
   game: GameStateData;
   account: PlayerAccount;
   loaded: boolean;
-  settlementNotice: AutoSettlementSummary | null;
+  settlementNotice: SettlementNotice | null;
   dismissSettlementNotice: () => void;
   refresh: () => Promise<void>;
   addCo2: (kg: number) => Promise<void>;
   saveGame: (next: GameStateData) => Promise<void>;
-  grantGameXp: (xpDelta: number) => Promise<void>;
   updateAccount: (next: PlayerAccount, restoredGame?: GameStateData) => Promise<void>;
 }
 
 const EcoContext = createContext<EcoContextValue | null>(null);
 
-const LAST_SETTLED_KEY = 'eco_last_settled_day_v1';
-
 const EMPTY_PROFILE: EcoProfile = {
   co2Today: 0,
   checkedIn: false,
   penaltyActive: false,
-  gameCoins: 20,
+  gameCoins: 0,
   gameStars: 0,
 };
+
+function getYesterdayStr(): string {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 function isNetworkError(err: unknown): boolean {
   const msg = String((err as Error)?.message ?? '');
   return msg.includes('Failed to fetch') || msg.includes('network') || msg.includes('TypeError');
 }
 
-function dayDiff(fromDay: string, toDay: string): number {
-  const a = new Date(fromDay + 'T00:00:00').getTime();
-  const b = new Date(toDay + 'T00:00:00').getTime();
-  return Math.round((b - a) / 86400000);
-}
-
 export function EcoProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<EcoProfile>(EMPTY_PROFILE);
   const [game, setGame] = useState<GameStateData>(DEFAULT_GAME_STATE);
-  const [account, setAccount] = useState<PlayerAccount>(() => loadLocalAccount());
+  const [account, setAccount] = useState<PlayerAccount>(() => getLocalAccount());
   const [loaded, setLoaded] = useState(false);
-  const [settlementNotice, setSettlementNotice] = useState<AutoSettlementSummary | null>(null);
+  const [settlementNotice, setSettlementNotice] = useState<SettlementNotice | null>(null);
   const settlingRef = useRef(false);
 
-  const runAutoMidnightSettlement = useCallback(
-    async (currentAccount: PlayerAccount) => {
-      if (settlingRef.current) return { penaltyForToday: false, account: currentAccount };
+  const runMidnightAutoSettle = useCallback(
+    async (currentAcc: PlayerAccount): Promise<PlayerAccount> => {
+      if (settlingRef.current) return currentAcc;
+      const todayStr = today();
+      const yesterdayStr = getYesterdayStr();
+
+      if (currentAcc.lastSettledDay === todayStr) {
+        return currentAcc;
+      }
+
       settlingRef.current = true;
-
       try {
-        const currentDay = today();
-        const storedLast =
-          localStorage.getItem(LAST_SETTLED_KEY) || currentAccount.lastSettledDay;
+        const yRec = getDay(yesterdayStr);
+        let yCo2 = yRec.totalCo2;
+        let hasLogs = yRec.entries.length > 0;
 
-        if (!storedLast) {
-          localStorage.setItem(LAST_SETTLED_KEY, currentDay);
-          const initAcc = { ...currentAccount, lastSettledDay: currentDay };
-          await syncAccountToCloud(initAcc);
-          return { penaltyForToday: false, account: initAcc };
+        if (!hasLogs && yCo2 === 0) {
+          try {
+            const { data } = await supabase
+              .from('eco_profile')
+              .select('co2_today')
+              .eq('day', yesterdayStr)
+              .maybeSingle();
+            if (data && Number(data.co2_today) > 0) {
+              yCo2 = Number(data.co2_today);
+              hasLogs = true;
+            }
+          } catch {
+            // offline fallback
+          }
         }
 
-        if (storedLast >= currentDay) {
-          return { penaltyForToday: false, account: currentAccount };
-        }
+        const passed = hasLogs && yCo2 <= DAILY_LIMIT_KG;
+        const overLimit = yCo2 > DAILY_LIMIT_KG;
+        const pointsDelta = passed ? 15 : 0;
+        const nextStreak = passed ? currentAcc.greenDays + 1 : 0;
 
-        // Crossed 00:00 -> automatically settle storedLast!
-        const elapsedDays = dayDiff(storedLast, currentDay);
-        const rec = getDay(storedLast);
-        const hasEntries = rec.entries.length > 0;
-        const overLimit = rec.totalCo2 > DAILY_LIMIT_KG;
-
-        let status: 'green' | 'over' | 'empty' = 'empty';
-        let pointsEarned = 0;
-        let newStreak = 0;
-        let penaltyForToday = false;
-
-        if (hasEntries && !overLimit) {
-          status = 'green';
-          const savedKg = Math.max(0, DAILY_LIMIT_KG - rec.totalCo2);
-          pointsEarned = 10 + Math.round(savedKg * 2);
-          newStreak = elapsedDays === 1 ? currentAccount.greenDays + 1 : 1;
-          penaltyForToday = false;
-        } else if (overLimit) {
-          status = 'over';
-          pointsEarned = 0;
-          newStreak = 0;
-          penaltyForToday = elapsedDays === 1;
-        } else {
-          status = 'empty';
-          pointsEarned = 0;
-          newStreak = 0;
-          penaltyForToday = false;
-        }
-
-        markCheckedIn(storedLast, overLimit);
-        localStorage.setItem(LAST_SETTLED_KEY, currentDay);
+        markCheckedIn(yesterdayStr, !passed);
 
         const nextAcc: PlayerAccount = {
-          ...currentAccount,
-          greenPoints: currentAccount.greenPoints + pointsEarned,
-          greenDays: newStreak,
-          lastSettledDay: currentDay,
+          ...currentAcc,
+          greenPoints: currentAcc.greenPoints + pointsDelta,
+          greenDays: nextStreak,
+          lastSettledDay: todayStr,
         };
 
+        setAccount(nextAcc);
         await syncAccountToCloud(nextAcc);
-        await recordGreenDayForCompanions(
-          nextAcc.uid,
-          storedLast,
-          status === 'green',
-        );
 
-        try {
-          await supabase.from('eco_profile').upsert(
-            {
-              day: storedLast,
-              checked_in: true,
-              penalty_active: overLimit,
-              co2_today: rec.totalCo2,
-            },
-            { onConflict: 'day' },
-          );
-          await supabase.from('eco_profile').upsert(
-            {
-              day: currentDay,
-              checked_in: false,
-              penalty_active: penaltyForToday,
-              co2_today: getDay(currentDay).totalCo2,
-            },
-            { onConflict: 'day' },
-          );
-        } catch {
-          // offline safe
+        if (passed) {
+          await recordCompanionGreenDay(nextAcc.uid, yesterdayStr);
         }
 
-        setAccount(nextAcc);
+        if (overLimit) {
+          setProfile((p) => ({ ...p, penaltyActive: true }));
+          try {
+            await supabase
+              .from('eco_profile')
+              .upsert({ day: todayStr, penalty_active: true }, { onConflict: 'day' });
+          } catch {
+            // ignore
+          }
+        }
+
         setSettlementNotice({
-          settledDay: storedLast,
-          co2Kg: rec.totalCo2,
-          status,
-          pointsEarned,
-          newStreak,
+          day: yesterdayStr,
+          co2: yCo2,
+          passed,
+          pointsDelta,
+          newStreak: nextStreak,
         });
 
-        return { penaltyForToday, account: nextAcc };
+        return nextAcc;
       } finally {
         settlingRef.current = false;
       }
@@ -208,7 +172,7 @@ export function EcoProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const loadProfile = useCallback(async (penaltyOverride?: boolean) => {
+  const loadProfile = useCallback(async () => {
     const localDay = getDay(today());
     try {
       const { data, error } = await supabase
@@ -220,51 +184,44 @@ export function EcoProvider({ children }: { children: ReactNode }) {
       if (data) {
         setProfile({
           co2Today: Math.max(localDay.totalCo2, Number(data.co2_today) || 0),
-          checkedIn: Boolean(data.checked_in),
-          penaltyActive: penaltyOverride ?? Boolean(data.penalty_active),
-          gameCoins: data.game_coins ?? 20,
+          checkedIn: data.checked_in,
+          penaltyActive: data.penalty_active,
+          gameCoins: data.game_coins ?? 0,
           gameStars: data.game_stars ?? 0,
         });
       } else {
-        setProfile({
-          ...EMPTY_PROFILE,
-          co2Today: localDay.totalCo2,
-          penaltyActive: penaltyOverride ?? false,
-        });
+        setProfile({ ...EMPTY_PROFILE, co2Today: localDay.totalCo2 });
       }
-    } catch {
-      setProfile({
-        ...EMPTY_PROFILE,
-        co2Today: localDay.totalCo2,
-        penaltyActive: penaltyOverride ?? false,
-      });
+    } catch (err) {
+      console.warn('eco_profile load skipped:', err);
+      setProfile({ ...EMPTY_PROFILE, co2Today: localDay.totalCo2 });
     }
   }, []);
 
   const refresh = useCallback(async () => {
-    const localAcc = loadLocalAccount();
-    setAccount(localAcc);
-    const { penaltyForToday, account: settledAcc } =
-      await runAutoMidnightSettlement(localAcc);
-    await Promise.all([loadProfile(penaltyForToday), loadGame()]);
+    await Promise.all([loadProfile(), loadGame()]);
+    const initialAcc = getLocalAccount();
+    const settledAcc = await runMidnightAutoSettle(initialAcc);
     await syncAccountToCloud(settledAcc);
     setLoaded(true);
-  }, [runAutoMidnightSettlement, loadProfile, loadGame]);
+  }, [loadProfile, loadGame, runMidnightAutoSettle]);
 
   useEffect(() => {
     refresh().catch(() => setLoaded(true));
   }, [refresh]);
 
-  // Watch clock every 15s so if app stays open across 00:00, it settles immediately
+  // Kiểm tra tự động qua 00:00 mỗi 10 giây khi người dùng đang mở app
   useEffect(() => {
     const timer = setInterval(() => {
-      const last = localStorage.getItem(LAST_SETTLED_KEY);
-      if (last && last < today()) {
-        refresh().catch(() => {});
+      const currentToday = today();
+      if (account.lastSettledDay && account.lastSettledDay !== currentToday) {
+        loadProfile()
+          .then(() => runMidnightAutoSettle(account))
+          .catch(() => {});
       }
-    }, 15000);
+    }, 10000);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [account, loadProfile, runMidnightAutoSettle]);
 
   const addCo2 = useCallback(
     async (kg: number) => {
@@ -289,15 +246,16 @@ export function EcoProvider({ children }: { children: ReactNode }) {
     async (next: GameStateData) => {
       setGame(next);
       setProfile((p) => ({ ...p, gameCoins: next.coins, gameStars: next.stars }));
-      const updatedAcc: PlayerAccount = {
-        ...account,
-        gameLevel: next.level,
-        gameCoins: next.coins,
-        gameStars: next.stars,
-      };
-      setAccount(updatedAcc);
-      syncAccountToCloud(updatedAcc, next).catch(() => {});
-
+      setAccount((prev) => {
+        const updatedAcc: PlayerAccount = {
+          ...prev,
+          gameLevel: next.level || 1,
+          gameCoins: next.coins,
+          gameStars: next.stars,
+        };
+        syncAccountToCloud(updatedAcc, next);
+        return updatedAcc;
+      });
       try {
         const { error } = await supabase.from('game_state').upsert(
           {
@@ -312,24 +270,7 @@ export function EcoProvider({ children }: { children: ReactNode }) {
         if (!isNetworkError(err)) console.error(err);
       }
     },
-    [account],
-  );
-
-  const grantGameXp = useCallback(
-    async (xpDelta: number) => {
-      let lv = game.level;
-      let xp = game.xp + xpDelta;
-      while (lv < MAX_GAME_LEVEL && xp >= xpNeededForLevel(lv)) {
-        xp -= xpNeededForLevel(lv);
-        lv += 1;
-      }
-      if (lv >= MAX_GAME_LEVEL) {
-        lv = MAX_GAME_LEVEL;
-        xp = 0;
-      }
-      await saveGame({ ...game, level: lv, xp });
-    },
-    [game, saveGame],
+    [],
   );
 
   const updateAccount = useCallback(
@@ -362,7 +303,6 @@ export function EcoProvider({ children }: { children: ReactNode }) {
         refresh,
         addCo2,
         saveGame,
-        grantGameXp,
         updateAccount,
       }}
     >
