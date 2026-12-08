@@ -13,8 +13,6 @@ export interface GameStateData {
   counterLevel: number;
   kitchenLevel: number;
   decorLevel: number;
-  gardenLevel: number;
-  teaStationLevel: number;
   unlockedDishes: string[];
   staff: string[];
   coins: number;
@@ -25,16 +23,20 @@ export interface GameStateData {
 export const MAX_GAME_LEVEL = 50;
 
 export function xpNeededForLevel(level: number): number {
-  if (level >= MAX_GAME_LEVEL) return 999999;
-  return 60 + (level - 1) * 35;
+  return Math.round(60 + Math.pow(Math.max(1, level), 1.45) * 28);
 }
 
-export function getRankTitle(level: number): string {
-  if (level >= 40) return 'Huyền Thoại Ẩm Thực Việt';
-  if (level >= 30) return 'Tinh Hoa Bếp Xanh';
-  if (level >= 20) return 'Nhà Hàng Sinh Thái';
-  if (level >= 10) return 'Quán Gia Truyền';
-  return 'Quán Nhỏ Khởi Nghiệp';
+export function applyGameXp(state: GameStateData, gainedXp: number): GameStateData {
+  let level = Math.min(MAX_GAME_LEVEL, Math.max(1, state.level || 1));
+  let xp = Math.max(0, (state.xp || 0) + gainedXp);
+  while (level < MAX_GAME_LEVEL && xp >= xpNeededForLevel(level)) {
+    xp -= xpNeededForLevel(level);
+    level += 1;
+  }
+  if (level >= MAX_GAME_LEVEL) {
+    xp = Math.min(xp, xpNeededForLevel(MAX_GAME_LEVEL));
+  }
+  return { ...state, level, xp };
 }
 
 export const DEFAULT_GAME_STATE: GameStateData = {
@@ -44,8 +46,6 @@ export const DEFAULT_GAME_STATE: GameStateData = {
   counterLevel: 1,
   kitchenLevel: 1,
   decorLevel: 1,
-  gardenLevel: 1,
-  teaStationLevel: 1,
   unlockedDishes: ['pho'],
   staff: [],
   coins: 20,
