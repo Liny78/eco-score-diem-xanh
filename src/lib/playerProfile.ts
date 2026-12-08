@@ -613,3 +613,59 @@ export async function recordCompanionGreenDay(myUid: string, settledDay: string)
     // offline safe
   }
 }
+
+// ---------- Local Health Logs (used by HealthPage) ----------
+export interface LocalHealthLog {
+  id: string;
+  activity: string;
+  hours: number;
+  weightKg: number;
+  calories: number;
+  steps: number;
+  heartRate: number | null;
+  systolic: number | null;
+  diastolic: number | null;
+  createdAt: string;
+  syncedFromWallet?: boolean;
+}
+
+const HEALTH_LOGS_KEY = 'eco_health_logs_v1';
+
+export function getHealthLogs(): LocalHealthLog[] {
+  try {
+    const raw = localStorage.getItem(HEALTH_LOGS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as LocalHealthLog[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addHealthLog(
+  entry: Omit<LocalHealthLog, 'id' | 'createdAt'>,
+): LocalHealthLog[] {
+  const current = getHealthLogs();
+  const item: LocalHealthLog = {
+    ...entry,
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    createdAt: new Date().toISOString(),
+  };
+  const next = [item, ...current].slice(0, 200);
+  try {
+    localStorage.setItem(HEALTH_LOGS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+export function removeHealthLog(id: string): LocalHealthLog[] {
+  const next = getHealthLogs().filter((l) => l.id !== id);
+  try {
+    localStorage.setItem(HEALTH_LOGS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
