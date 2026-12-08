@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase';
+import { supabase, today } from '@/lib/supabase';
 import type { GameStateData } from '@/lib/gameTypes';
 
 export interface PlayerAccount {
@@ -12,131 +12,155 @@ export interface PlayerAccount {
   bio: string;
   greenPoints: number;
   greenDays: number;
+  lastSettledDay: string;
   gameLevel: number;
   gameCoins: number;
   gameStars: number;
   friends: string[];
-  lastSettledDay?: string;
 }
 
-export type RelationTier = 'companion' | 'bestie' | 'love';
+export type RelationType = 'none' | 'companion' | 'bestie' | 'love';
 
-export interface CompanionLink {
+export interface CompanionBond {
   id: string;
   userA: string;
   userB: string;
-  status: 'pending' | 'active' | 'rejected';
+  requesterUid: string;
+  status: 'pending' | 'active';
   streakDays: number;
-  userALastGreenDay: string | null;
-  userBLastGreenDay: string | null;
-  lastIncrementedDay: string | null;
-  relationType: RelationTier | null;
-  pendingRelation: RelationTier | null;
+  lastBothGreenDay: string;
+  aGreenDay: string;
+  bGreenDay: string;
+  relationType: RelationType;
+  pendingRelation: RelationType;
   relationRequester: string | null;
-  partnerProfile?: PlayerAccount;
+  partner?: PublicPlayerSummary;
 }
 
-export const RELATION_TIERS: {
-  id: RelationTier;
-  label: string;
-  badge: string;
-  emoji: string;
-  minStreak: number;
-  color: string;
-}[] = [
-  {
-    id: 'companion',
-    label: 'Set Bạn Đồng Hành',
-    badge: 'Bạn Đồng Hành',
+export interface PublicPlayerSummary {
+  uid: string;
+  nickname: string;
+  avatarId: string;
+  frameId: string;
+  titleId: string;
+  bio: string;
+  greenPoints: number;
+  greenDays: number;
+  gameLevel: number;
+  gameCoins: number;
+  gameStars: number;
+}
+
+export const RELATION_META: Record<
+  Exclude<RelationType, 'none'>,
+  { label: string; emoji: string; minDays: number; badgeBg: string }
+> = {
+  companion: {
+    label: 'Bạn Đồng Hành',
     emoji: '🌱',
-    minStreak: 1,
-    color: 'bg-[#D9F0C5]',
+    minDays: 1,
+    badgeBg: 'bg-[#D9F0C5] text-[#2F5D24]',
   },
-  {
-    id: 'bestie',
-    label: 'Set Bạn Thân',
-    badge: 'Bạn Thân Xanh',
+  bestie: {
+    label: 'Bạn Thân Xanh',
     emoji: '🤝',
-    minStreak: 3,
-    color: 'bg-[#D9E8F5]',
+    minDays: 3,
+    badgeBg: 'bg-[#D9E8F5] text-[#264B6E]',
   },
-  {
-    id: 'love',
+  love: {
     label: 'Set Love',
-    badge: 'Tri Kỷ Love',
     emoji: '❤️',
-    minStreak: 7,
-    color: 'bg-[#FAD2D8]',
+    minDays: 7,
+    badgeBg: 'bg-[#FAD2D8] text-[#8C2638]',
   },
-];
+};
 
 export const AVATAR_OPTIONS = [
-  { id: 'non_la', label: 'Nón Lá', emoji: '🎋' },
-  { id: 'cat', label: 'Mèo Mướp', emoji: '🐱' },
-  { id: 'dog', label: 'Chó Vàng', emoji: '🐶' },
-  { id: 'rabbit', label: 'Thỏ Ngọc', emoji: '🐰' },
-  { id: 'sparrow', label: 'Chim Sẻ', emoji: '🐦' },
-  { id: 'hedgehog', label: 'Nhím Nhỏ', emoji: '🦔' },
-  { id: 'lotus', label: 'Hoa Sen', emoji: '🪷' },
-  { id: 'sprout', label: 'Mầm Xanh', emoji: '🌱' },
-  { id: 'earth', label: 'Trái Đất', emoji: '🌍' },
-  { id: 'chef', label: 'Đầu Bếp', emoji: '👨‍🍳' },
+  { id: 'non_la', emoji: '🌾', label: 'Nón Lá' },
+  { id: 'pho_bowl', emoji: '🍜', label: 'Tô Phở' },
+  { id: 'lotus', emoji: '🪷', label: 'Hoa Sen' },
+  { id: 'bamboo', emoji: '🎋', label: 'Tre Xanh' },
+  { id: 'cat_chef', emoji: '🐱', label: 'Mèo Bếp' },
+  { id: 'dog_boss', emoji: '🐶', label: 'Cún Vàng' },
+  { id: 'rabbit', emoji: '🐰', label: 'Thỏ Ngọc' },
+  { id: 'turtle', emoji: '🐢', label: 'Cụ Rùa' },
+  { id: 'earth', emoji: '🌍', label: 'Trái Đất' },
+  { id: 'sprout', emoji: '🌱', label: 'Mầm Xanh' },
 ];
 
 export const FRAME_OPTIONS = [
-  { id: 'bamboo', label: 'Khung Tre Mộc', ring: 'border-[#7FB069] bg-[#D9F0C5]', unlockDesc: 'Mặc định', unlocked: () => true },
-  { id: 'gold', label: 'Khung Nắng Vàng', ring: 'border-[#D49B35] bg-[#FFE08A]', unlockDesc: 'Đạt 50 Điểm Xanh', unlocked: (p: PlayerAccount) => p.greenPoints >= 50 },
-  { id: 'lotus', label: 'Khung Sen Hồng', ring: 'border-[#D96B8A] bg-[#FAD2D8]', unlockDesc: 'Chuỗi 3 ngày xanh', unlocked: (p: PlayerAccount) => p.greenDays >= 3 },
-  { id: 'jade', label: 'Khung Ngọc Bích', ring: 'border-[#2E8B75] bg-[#BCEAD5]', unlockDesc: 'Quán Ăn Lv.10', unlocked: (p: PlayerAccount) => p.gameLevel >= 10 },
-  { id: 'dragon', label: 'Khung Rồng Vàng', ring: 'border-[#B84A39] bg-[#F7C4B8]', unlockDesc: 'Quán Ăn Lv.25', unlocked: (p: PlayerAccount) => p.gameLevel >= 25 },
+  { id: 'bamboo', label: 'Tre Mộc', ringClass: 'border-[#7FB069] ring-2 ring-[#D9F0C5]', minLevel: 1 },
+  { id: 'golden_rice', label: 'Lúa Vàng', ringClass: 'border-[#D49B35] ring-2 ring-[#FCE8B8]', minLevel: 3 },
+  { id: 'lotus_pink', label: 'Sen Hồng', ringClass: 'border-[#D96B8A] ring-2 ring-[#FAD6E0]', minLevel: 7 },
+  { id: 'jade_dragon', label: 'Ngọc Bích', ringClass: 'border-[#2E8B75] ring-4 ring-[#AEE8D8]', minLevel: 15 },
+  { id: 'royal_sun', label: 'Hoàng Kim', ringClass: 'border-[#C97A16] ring-4 ring-[#FFE08A]', minLevel: 30 },
+  { id: 'mythic_eco', label: 'Huyền Thoại Xanh', ringClass: 'border-[#5B4B8A] ring-4 ring-[#D9C8FF]', minLevel: 45 },
 ];
 
 export const TITLE_OPTIONS = [
-  { id: 'rookie', label: 'Tân Binh Sống Xanh', color: 'bg-[#E4D9C3]', unlockDesc: 'Mặc định', unlocked: () => true },
-  { id: 'cyclist', label: 'Hiệp Sĩ Xe Đạp', color: 'bg-[#D9F0C5]', unlockDesc: 'Đạt 30 Điểm Xanh', unlocked: (p: PlayerAccount) => p.greenPoints >= 30 },
-  { id: 'keeper', label: 'Người Giữ Nhịp Xanh', color: 'bg-[#D9E8F5]', unlockDesc: 'Chuỗi 5 ngày xanh', unlocked: (p: PlayerAccount) => p.greenDays >= 5 },
-  { id: 'master_chef', label: 'Chủ Quán Tài Ba', color: 'bg-[#FFE08A]', unlockDesc: 'Quán Ăn Lv.15', unlocked: (p: PlayerAccount) => p.gameLevel >= 15 },
-  { id: 'ambassador', label: 'Đại Sứ Trái Đất', color: 'bg-[#BCEAD5]', unlockDesc: 'Đạt 200 Điểm Xanh', unlocked: (p: PlayerAccount) => p.greenPoints >= 200 },
-  { id: 'legend', label: 'Huyền Thoại 50 Sao', color: 'bg-[#FAD2D8]', unlockDesc: 'Quán Ăn Lv.40', unlocked: (p: PlayerAccount) => p.gameLevel >= 40 },
+  { id: 'rookie', label: 'Tân Binh Sống Xanh', minDays: 0, minLevel: 1 },
+  { id: 'walker', label: 'Người Giữ Gió', minDays: 3, minLevel: 2 },
+  { id: 'chef_pho', label: 'Chủ Quán Phở Đêm', minDays: 5, minLevel: 5 },
+  { id: 'eco_guardian', label: 'Hộ Vệ Trái Đất', minDays: 10, minLevel: 10 },
+  { id: 'master_restaurateur', label: 'Đại Chưởng Quỹ', minDays: 15, minLevel: 25 },
+  { id: 'legend_green', label: 'Đại Sứ Xanh Việt Nam', minDays: 30, minLevel: 40 },
 ];
 
-const LOCAL_KEY = 'eco_player_account_v1';
+const STORAGE_KEY = 'eco_player_account_v2';
 
-function generateUid(): string {
-  return String(Math.floor(10000000 + Math.random() * 90000000));
+function generate8DigitUid(): string {
+  const n = Math.floor(10000000 + Math.random() * 90000000);
+  return String(n);
 }
 
 export function maskEmail(email: string): string {
   const [name, domain] = email.split('@');
-  if (!domain) return email;
-  const head = name.slice(0, 2);
-  return `${head}***@${domain}`;
+  if (!name || !domain) return email;
+  if (name.length <= 2) return `${name[0] ?? '*'}***@${domain}`;
+  return `${name[0]}***${name[name.length - 1]}@${domain}`;
 }
 
-export function loadLocalAccount(): PlayerAccount {
+export function getLocalAccount(): PlayerAccount {
   try {
-    const raw = localStorage.getItem(LOCAL_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as PlayerAccount;
-      if (parsed.uid && parsed.uid.length === 8) {
-        return parsed;
+      const parsed = JSON.parse(raw) as Partial<PlayerAccount>;
+      if (parsed.uid && /^\d{8}$/.test(parsed.uid)) {
+        return {
+          uid: parsed.uid,
+          authUserId: parsed.authUserId ?? null,
+          emailMasked: parsed.emailMasked ?? null,
+          nickname: parsed.nickname || `Chủ Quán #${parsed.uid.slice(-4)}`,
+          avatarId: parsed.avatarId || 'non_la',
+          frameId: parsed.frameId || 'bamboo',
+          titleId: parsed.titleId || 'rookie',
+          bio: parsed.bio ?? 'Sống xanh mỗi ngày, mở quán thật vui!',
+          greenPoints: parsed.greenPoints ?? 0,
+          greenDays: parsed.greenDays ?? 0,
+          lastSettledDay: parsed.lastSettledDay ?? today(),
+          gameLevel: parsed.gameLevel ?? 1,
+          gameCoins: parsed.gameCoins ?? 20,
+          gameStars: parsed.gameStars ?? 0,
+          friends: Array.isArray(parsed.friends) ? parsed.friends : [],
+        };
       }
     }
   } catch {
     // ignore
   }
-  const uid = generateUid();
+  const uid = generate8DigitUid();
   const fresh: PlayerAccount = {
     uid,
     authUserId: null,
     emailMasked: null,
-    nickname: `Công Dân Xanh #${uid.slice(-4)}`,
+    nickname: `Chủ Quán #${uid.slice(-4)}`,
     avatarId: 'non_la',
     frameId: 'bamboo',
     titleId: 'rookie',
-    bio: 'Sống xanh mỗi ngày, giữ Trái Đất luôn tươi mát 🌱',
+    bio: 'Sống xanh mỗi ngày, mở quán thật vui!',
     greenPoints: 0,
     greenDays: 0,
+    lastSettledDay: today(),
     gameLevel: 1,
     gameCoins: 20,
     gameStars: 0,
@@ -146,56 +170,36 @@ export function loadLocalAccount(): PlayerAccount {
   return fresh;
 }
 
-export function saveLocalAccount(account: PlayerAccount): void {
+export function saveLocalAccount(acc: PlayerAccount): void {
   try {
-    localStorage.setItem(LOCAL_KEY, JSON.stringify(account));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(acc));
   } catch {
     // ignore
   }
 }
 
-function rowToAccount(row: Record<string, unknown>): PlayerAccount {
-  return {
-    uid: String(row.uid ?? ''),
-    authUserId: (row.auth_user_id as string | null) ?? null,
-    emailMasked: (row.email_masked as string | null) ?? null,
-    nickname: String(row.nickname ?? 'Công Dân Xanh'),
-    avatarId: String(row.avatar_id ?? 'non_la'),
-    frameId: String(row.frame_id ?? 'bamboo'),
-    titleId: String(row.title_id ?? 'rookie'),
-    bio: String(row.bio ?? ''),
-    greenPoints: Number(row.green_points ?? 0),
-    greenDays: Number(row.green_days ?? 0),
-    gameLevel: Number(row.game_level ?? 1),
-    gameCoins: Number(row.game_coins ?? 20),
-    gameStars: Number(row.game_stars ?? 0),
-    friends: Array.isArray(row.friends) ? (row.friends as string[]) : [],
-    lastSettledDay: (row.last_settled_day as string | undefined) ?? undefined,
-  };
-}
-
 export async function syncAccountToCloud(
-  account: PlayerAccount,
+  acc: PlayerAccount,
   gameData?: GameStateData,
 ): Promise<void> {
-  saveLocalAccount(account);
+  saveLocalAccount(acc);
   try {
     const payload: Record<string, unknown> = {
-      uid: account.uid,
-      auth_user_id: account.authUserId,
-      email_masked: account.emailMasked,
-      nickname: account.nickname,
-      avatar_id: account.avatarId,
-      frame_id: account.frameId,
-      title_id: account.titleId,
-      bio: account.bio,
-      green_points: account.greenPoints,
-      green_days: account.greenDays,
-      game_level: account.gameLevel,
-      game_coins: account.gameCoins,
-      game_stars: account.gameStars,
-      friends: account.friends,
-      last_settled_day: account.lastSettledDay ?? null,
+      uid: acc.uid,
+      auth_user_id: acc.authUserId,
+      email_masked: acc.emailMasked,
+      nickname: acc.nickname,
+      avatar_id: acc.avatarId,
+      frame_id: acc.frameId,
+      title_id: acc.titleId,
+      bio: acc.bio,
+      green_points: acc.greenPoints,
+      green_days: acc.greenDays,
+      last_settled_day: acc.lastSettledDay,
+      game_level: acc.gameLevel,
+      game_coins: acc.gameCoins,
+      game_stars: acc.gameStars,
+      friends: acc.friends,
       updated_at: new Date().toISOString(),
     };
     if (gameData) payload.game_data = gameData;
@@ -205,45 +209,6 @@ export async function syncAccountToCloud(
   }
 }
 
-export async function addGreenPoints(delta: number): Promise<PlayerAccount> {
-  const cur = loadLocalAccount();
-  const next: PlayerAccount = {
-    ...cur,
-    greenPoints: Math.max(0, cur.greenPoints + delta),
-  };
-  await syncAccountToCloud(next);
-  return next;
-}
-
-export async function fetchPlayerByUid(uid: string): Promise<PlayerAccount | null> {
-  try {
-    const { data } = await supabase
-      .from('player_profiles')
-      .select('*')
-      .eq('uid', uid.trim())
-      .maybeSingle();
-    return data ? rowToAccount(data) : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function fetchLeaderboard(
-  sortBy: 'green_points' | 'green_days' | 'game_level' = 'green_points',
-): Promise<PlayerAccount[]> {
-  try {
-    const { data } = await supabase
-      .from('player_profiles')
-      .select('*')
-      .order(sortBy, { ascending: false })
-      .limit(50);
-    return (data ?? []).map((r) => rowToAccount(r));
-  } catch {
-    return [loadLocalAccount()];
-  }
-}
-
-// ---------- Email Account Linking & Recovery ----------
 export async function connectEmailAccount(
   email: string,
   password: string,
@@ -277,22 +242,27 @@ export async function connectEmailAccount(
         .maybeSingle();
 
       if (existing) {
-        const base = rowToAccount(existing);
         const merged: PlayerAccount = {
-          ...base,
+          uid: existing.uid,
           authUserId: user.id,
           emailMasked: maskEmail(cleanEmail),
-          greenPoints: Math.max(current.greenPoints, base.greenPoints),
-          greenDays: Math.max(current.greenDays, base.greenDays),
-          gameLevel: Math.max(current.gameLevel, base.gameLevel),
-          gameCoins: Math.max(current.gameCoins, base.gameCoins),
-          gameStars: Math.max(current.gameStars, base.gameStars),
-          friends: Array.from(new Set([...base.friends, ...current.friends])),
+          nickname: existing.nickname,
+          avatarId: existing.avatar_id || 'non_la',
+          frameId: existing.frame_id || 'bamboo',
+          titleId: existing.title_id || 'rookie',
+          bio: existing.bio || current.bio,
+          greenPoints: Math.max(current.greenPoints, existing.green_points ?? 0),
+          greenDays: Math.max(current.greenDays, existing.green_days ?? 0),
+          lastSettledDay: existing.last_settled_day || current.lastSettledDay,
+          gameLevel: Math.max(current.gameLevel, existing.game_level ?? 1),
+          gameCoins: Math.max(current.gameCoins, existing.game_coins ?? 20),
+          gameStars: Math.max(current.gameStars, existing.game_stars ?? 0),
+          friends: Array.from(new Set([...(existing.friends ?? []), ...current.friends])),
         };
         saveLocalAccount(merged);
         return {
           ok: true,
-          message: `Đã khôi phục hồ sơ ${merged.nickname} (UID: ${merged.uid})!`,
+          message: `Đã khôi phục tài khoản ${merged.nickname} (UID: ${merged.uid})!`,
           account: merged,
           restoredGame: existing.game_data as GameStateData | undefined,
         };
@@ -321,7 +291,7 @@ export async function connectEmailAccount(
       if (rawMsg.includes('already registered')) {
         return {
           ok: false,
-          message: 'Email này đã gắn với tài khoản khác (hoặc sai mật khẩu cũ)!',
+          message: 'Email này đã được liên kết rồi (hoặc bạn nhập sai mật khẩu cũ)!',
         };
       }
       return { ok: false, message: signUpRes.error.message };
@@ -329,7 +299,7 @@ export async function connectEmailAccount(
 
     const newUser = signUpRes.data?.user;
     if (!newUser) {
-      return { ok: false, message: 'Không thể tạo liên kết Email, thử lại sau!' };
+      return { ok: false, message: 'Không thể tạo liên kết Email, thử lại sau nhé!' };
     }
 
     const bound: PlayerAccount = {
@@ -366,47 +336,122 @@ export async function disconnectEmailAccount(current: PlayerAccount): Promise<Pl
   return updated;
 }
 
-// ---------- Companion Streaks & 2-Way Relationship System ----------
-export async function fetchCompanionLinks(myUid: string): Promise<CompanionLink[]> {
+export async function fetchPlayerByUid(uid: string): Promise<PublicPlayerSummary | null> {
+  const clean = uid.trim();
+  if (!/^\d{8}$/.test(clean)) return null;
   try {
-    const { data } = await supabase
-      .from('companion_links')
-      .select('*')
-      .or(`user_a.eq.${myUid},user_b.eq.${myUid}`)
-      .neq('status', 'rejected')
-      .order('updated_at', { ascending: false });
-
-    if (!data || data.length === 0) return [];
-
-    const partnerUids = Array.from(
-      new Set(data.map((r) => (r.user_a === myUid ? r.user_b : r.user_a))),
-    );
-    const { data: profiles } = await supabase
+    const { data, error } = await supabase
       .from('player_profiles')
-      .select('*')
-      .in('uid', partnerUids);
+      .select('uid, nickname, avatar_id, frame_id, title_id, bio, green_points, green_days, game_level, game_coins, game_stars')
+      .eq('uid', clean)
+      .maybeSingle();
+    if (error || !data) return null;
+    return {
+      uid: data.uid,
+      nickname: data.nickname,
+      avatarId: data.avatar_id || 'non_la',
+      frameId: data.frame_id || 'bamboo',
+      titleId: data.title_id || 'rookie',
+      bio: data.bio || '',
+      greenPoints: data.green_points ?? 0,
+      greenDays: data.green_days ?? 0,
+      gameLevel: data.game_level ?? 1,
+      gameCoins: data.game_coins ?? 0,
+      gameStars: data.game_stars ?? 0,
+    };
+  } catch {
+    return null;
+  }
+}
 
-    const profileMap = new Map<string, PlayerAccount>();
-    for (const p of profiles ?? []) {
-      const acc = rowToAccount(p);
-      profileMap.set(acc.uid, acc);
+export async function fetchLeaderboard(
+  metric: 'green_points' | 'green_days' | 'game_level',
+  onlyUids?: string[],
+): Promise<PublicPlayerSummary[]> {
+  try {
+    let query = supabase
+      .from('player_profiles')
+      .select('uid, nickname, avatar_id, frame_id, title_id, bio, green_points, green_days, game_level, game_coins, game_stars')
+      .order(metric, { ascending: false })
+      .limit(30);
+
+    if (onlyUids && onlyUids.length > 0) {
+      query = query.in('uid', onlyUids);
+    }
+
+    const { data, error } = await query;
+    if (error || !data) return [];
+    return data.map((d) => ({
+      uid: d.uid,
+      nickname: d.nickname,
+      avatarId: d.avatar_id || 'non_la',
+      frameId: d.frame_id || 'bamboo',
+      titleId: d.title_id || 'rookie',
+      bio: d.bio || '',
+      greenPoints: d.green_points ?? 0,
+      greenDays: d.green_days ?? 0,
+      gameLevel: d.game_level ?? 1,
+      gameCoins: d.game_coins ?? 0,
+      gameStars: d.game_stars ?? 0,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+// ---------- Companion Streaks & 2-Way Relations ----------
+function sortPair(uid1: string, uid2: string): [string, string] {
+  return uid1 < uid2 ? [uid1, uid2] : [uid2, uid1];
+}
+
+export async function fetchCompanionBonds(myUid: string): Promise<CompanionBond[]> {
+  try {
+    const { data, error } = await supabase
+      .from('companion_bonds')
+      .select('*')
+      .or(`user_a.eq.${myUid},user_b.eq.${myUid}`);
+    if (error || !data) return [];
+
+    const partnerUids = data.map((row) => (row.user_a === myUid ? row.user_b : row.user_a));
+    const partnerMap = new Map<string, PublicPlayerSummary>();
+    if (partnerUids.length > 0) {
+      const { data: profiles } = await supabase
+        .from('player_profiles')
+        .select('uid, nickname, avatar_id, frame_id, title_id, bio, green_points, green_days, game_level, game_coins, game_stars')
+        .in('uid', partnerUids);
+      for (const p of profiles ?? []) {
+        partnerMap.set(p.uid, {
+          uid: p.uid,
+          nickname: p.nickname,
+          avatarId: p.avatar_id || 'non_la',
+          frameId: p.frame_id || 'bamboo',
+          titleId: p.title_id || 'rookie',
+          bio: p.bio || '',
+          greenPoints: p.green_points ?? 0,
+          greenDays: p.green_days ?? 0,
+          gameLevel: p.game_level ?? 1,
+          gameCoins: p.game_coins ?? 0,
+          gameStars: p.game_stars ?? 0,
+        });
+      }
     }
 
     return data.map((r) => {
       const partnerUid = r.user_a === myUid ? r.user_b : r.user_a;
       return {
-        id: String(r.id),
-        userA: String(r.user_a),
-        userB: String(r.user_b),
-        status: r.status as 'pending' | 'active' | 'rejected',
-        streakDays: Number(r.streak_days ?? 0),
-        userALastGreenDay: (r.user_a_last_green_day as string | null) ?? null,
-        userBLastGreenDay: (r.user_b_last_green_day as string | null) ?? null,
-        lastIncrementedDay: (r.last_incremented_day as string | null) ?? null,
-        relationType: (r.relation_type as RelationTier | null) ?? null,
-        pendingRelation: (r.pending_relation as RelationTier | null) ?? null,
-        relationRequester: (r.relation_requester as string | null) ?? null,
-        partnerProfile: profileMap.get(partnerUid),
+        id: r.id,
+        userA: r.user_a,
+        userB: r.user_b,
+        requesterUid: r.requester_uid,
+        status: r.status as 'pending' | 'active',
+        streakDays: r.streak_days ?? 0,
+        lastBothGreenDay: r.last_both_green_day ?? '',
+        aGreenDay: r.a_green_day ?? '',
+        bGreenDay: r.b_green_day ?? '',
+        relationType: (r.relation_type || 'none') as RelationType,
+        pendingRelation: (r.pending_relation || 'none') as RelationType,
+        relationRequester: r.relation_requester ?? null,
+        partner: partnerMap.get(partnerUid),
       };
     });
   } catch {
@@ -420,10 +465,10 @@ export async function sendCompanionInvite(
 ): Promise<{ ok: boolean; message: string }> {
   const clean = targetUid.trim();
   if (!/^\d{8}$/.test(clean)) {
-    return { ok: false, message: 'UID cần đủ 8 chữ số nhé!' };
+    return { ok: false, message: 'UID cần đúng 8 chữ số nhé!' };
   }
   if (clean === myUid) {
-    return { ok: false, message: 'Bạn không thể tự gửi lời mời cho chính mình!' };
+    return { ok: false, message: 'Không thể tự gửi lời mời cho chính mình!' };
   }
 
   const target = await fetchPlayerByUid(clean);
@@ -431,25 +476,25 @@ export async function sendCompanionInvite(
     return { ok: false, message: 'Không tìm thấy người chơi có UID này!' };
   }
 
+  const [userA, userB] = sortPair(myUid, clean);
   const { data: existing } = await supabase
-    .from('companion_links')
+    .from('companion_bonds')
     .select('*')
-    .or(
-      `and(user_a.eq.${myUid},user_b.eq.${clean}),and(user_a.eq.${clean},user_b.eq.${myUid})`,
-    )
-    .neq('status', 'rejected')
+    .eq('user_a', userA)
+    .eq('user_b', userB)
     .maybeSingle();
 
   if (existing) {
     if (existing.status === 'active') {
-      return { ok: false, message: `Bạn và ${target.nickname} đang giữ chuỗi cùng nhau rồi!` };
+      return { ok: false, message: `Bạn và ${target.nickname} đang đồng hành cùng nhau rồi!` };
     }
     return { ok: false, message: 'Đã có lời mời đang chờ xác nhận giữa hai bạn!' };
   }
 
-  const { error } = await supabase.from('companion_links').insert({
-    user_a: myUid,
-    user_b: clean,
+  const { error } = await supabase.from('companion_bonds').insert({
+    user_a: userA,
+    user_b: userB,
+    requester_uid: myUid,
     status: 'pending',
     streak_days: 0,
   });
@@ -457,112 +502,112 @@ export async function sendCompanionInvite(
   if (error) {
     return { ok: false, message: 'Không gửi được lời mời, thử lại sau nhé!' };
   }
-  return {
-    ok: true,
-    message: `Đã gửi lời mời lập chuỗi tới ${target.nickname}! Chờ người ấy xác nhận nhé.`,
-  };
+  return { ok: true, message: `Đã gửi lời mời Chuỗi Đồng Hành tới ${target.nickname}!` };
 }
 
 export async function respondCompanionInvite(
-  linkId: string,
+  bondId: string,
   accept: boolean,
-  myAccount: PlayerAccount,
-  partnerUid: string,
-): Promise<void> {
-  await supabase
-    .from('companion_links')
-    .update({
-      status: accept ? 'active' : 'rejected',
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', linkId);
-
-  if (accept && !myAccount.friends.includes(partnerUid)) {
-    const nextAcc: PlayerAccount = {
-      ...myAccount,
-      friends: [...myAccount.friends, partnerUid],
-    };
-    await syncAccountToCloud(nextAcc);
+): Promise<{ ok: boolean; message: string }> {
+  if (!accept) {
+    await supabase.from('companion_bonds').delete().eq('id', bondId);
+    return { ok: true, message: 'Đã từ chối lời mời.' };
   }
+  const { error } = await supabase
+    .from('companion_bonds')
+    .update({ status: 'active', updated_at: new Date().toISOString() })
+    .eq('id', bondId);
+  if (error) return { ok: false, message: 'Có lỗi xảy ra, thử lại nhé!' };
+  return { ok: true, message: 'Đã đồng ý! Chuỗi Đồng Hành chính thức bắt đầu!' };
 }
 
-export async function requestRelationTier(
-  linkId: string,
+export async function requestSetRelation(
+  bond: CompanionBond,
   myUid: string,
-  tier: RelationTier,
+  relation: Exclude<RelationType, 'none'>,
 ): Promise<{ ok: boolean; message: string }> {
+  const meta = RELATION_META[relation];
+  if (bond.streakDays < meta.minDays) {
+    return {
+      ok: false,
+      message: `Cần đạt chuỗi ${meta.minDays} ngày đồng hành mới mở khóa ${meta.label}!`,
+    };
+  }
+  if (bond.pendingRelation !== 'none') {
+    return { ok: false, message: 'Đang có một yêu cầu Set Quan Hệ chờ xác nhận!' };
+  }
   const { error } = await supabase
-    .from('companion_links')
+    .from('companion_bonds')
     .update({
-      pending_relation: tier,
+      pending_relation: relation,
       relation_requester: myUid,
       updated_at: new Date().toISOString(),
     })
-    .eq('id', linkId);
-
-  if (error) return { ok: false, message: 'Lỗi gửi yêu cầu Set Quan Hệ!' };
-  const label = RELATION_TIERS.find((t) => t.id === tier)?.label ?? 'Quan hệ';
-  return { ok: true, message: `Đã gửi yêu cầu ${label}! Chờ đối phương bấm Đồng ý.` };
+    .eq('id', bond.id);
+  if (error) return { ok: false, message: 'Không gửi được yêu cầu!' };
+  return { ok: true, message: `Đã gửi lời mời ${meta.emoji} ${meta.label}, chờ đối phương đồng ý!` };
 }
 
-export async function respondRelationTier(
-  link: CompanionLink,
+export async function respondSetRelation(
+  bond: CompanionBond,
   accept: boolean,
-): Promise<void> {
-  await supabase
-    .from('companion_links')
+): Promise<{ ok: boolean; message: string }> {
+  if (!accept) {
+    await supabase
+      .from('companion_bonds')
+      .update({
+        pending_relation: 'none',
+        relation_requester: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', bond.id);
+    return { ok: true, message: 'Đã từ chối yêu cầu quan hệ.' };
+  }
+
+  const nextRel = bond.pendingRelation;
+  const { error } = await supabase
+    .from('companion_bonds')
     .update({
-      relation_type: accept ? link.pendingRelation : link.relationType,
-      pending_relation: null,
+      relation_type: nextRel,
+      pending_relation: 'none',
       relation_requester: null,
       updated_at: new Date().toISOString(),
     })
-    .eq('id', link.id);
+    .eq('id', bond.id);
+  if (error) return { ok: false, message: 'Có lỗi xảy ra!' };
+  return { ok: true, message: 'Chúc mừng hai bạn đã xác nhận quan hệ đôi thành công!' };
 }
 
-/** Called automatically at 00:00 settlement when user achieved green day */
-export async function recordGreenDayForCompanions(
-  myUid: string,
-  settledDay: string,
-  achievedGreen: boolean,
-): Promise<void> {
+export async function recordCompanionGreenDay(myUid: string, settledDay: string): Promise<void> {
   try {
-    const { data: links } = await supabase
-      .from('companion_links')
+    const { data: bonds } = await supabase
+      .from('companion_bonds')
       .select('*')
-      .or(`user_a.eq.${myUid},user_b.eq.${myUid}`)
-      .eq('status', 'active');
+      .eq('status', 'active')
+      .or(`user_a.eq.${myUid},user_b.eq.${myUid}`);
 
-    for (const row of links ?? []) {
-      const isA = row.user_a === myUid;
-      if (!achievedGreen) {
-        await supabase
-          .from('companion_links')
-          .update({
-            streak_days: 0,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', row.id);
-        continue;
+    for (const b of bonds ?? []) {
+      const isA = b.user_a === myUid;
+      const aDay = isA ? settledDay : b.a_green_day || '';
+      const bDay = !isA ? settledDay : b.b_green_day || '';
+      let streak = b.streak_days ?? 0;
+      let lastBoth = b.last_both_green_day || '';
+
+      if (aDay === settledDay && bDay === settledDay && lastBoth !== settledDay) {
+        streak += 1;
+        lastBoth = settledDay;
       }
 
-      const nextALast = isA ? settledDay : row.user_a_last_green_day;
-      const nextBLast = !isA ? settledDay : row.user_b_last_green_day;
-      const bothGreenSameDay =
-        nextALast === settledDay &&
-        nextBLast === settledDay &&
-        row.last_incremented_day !== settledDay;
-
       await supabase
-        .from('companion_links')
+        .from('companion_bonds')
         .update({
-          user_a_last_green_day: nextALast,
-          user_b_last_green_day: nextBLast,
-          streak_days: bothGreenSameDay ? Number(row.streak_days ?? 0) + 1 : Number(row.streak_days ?? 0),
-          last_incremented_day: bothGreenSameDay ? settledDay : row.last_incremented_day,
+          a_green_day: aDay,
+          b_green_day: bDay,
+          streak_days: streak,
+          last_both_green_day: lastBoth,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', row.id);
+        .eq('id', b.id);
     }
   } catch {
     // offline safe
