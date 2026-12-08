@@ -1,6 +1,6 @@
 import type { GameStateData } from '@/lib/gameTypes';
 
-export type CustomerType = 'dog' | 'cat' | 'hedgehog' | 'sparrow' | 'rabbit';
+export type CustomerType = 'dog' | 'cat' | 'hedgehog' | 'sparrow' | 'rabbit' | 'panda';
 
 export const CUSTOMER_TYPES: { type: CustomerType; label: string }[] = [
   { type: 'dog', label: 'Chó vàng' },
@@ -8,29 +8,74 @@ export const CUSTOMER_TYPES: { type: CustomerType; label: string }[] = [
   { type: 'hedgehog', label: 'Nhím' },
   { type: 'sparrow', label: 'Chim sẻ' },
   { type: 'rabbit', label: 'Thỏ' },
+  { type: 'panda', label: 'Gấu trúc' },
 ];
 
 export const DISHES = [
-  { id: 'pho', label: 'Phở', price: 12 },
-  { id: 'bun', label: 'Bún', price: 15 },
-  { id: 'banhmi', label: 'Bánh mì', price: 18 },
-  { id: 'banhbao', label: 'Bánh bao', price: 22 },
+  { id: 'pho', label: 'Phở Bò', price: 12, unlockLv: 1, cost: 0 },
+  { id: 'bun', label: 'Bún Chả', price: 16, unlockLv: 2, cost: 45 },
+  { id: 'banhmi', label: 'Bánh Mì', price: 20, unlockLv: 4, cost: 80 },
+  { id: 'banhbao', label: 'Bánh Bao', price: 25, unlockLv: 6, cost: 120 },
+  { id: 'comtam', label: 'Cơm Tấm', price: 32, unlockLv: 9, cost: 180 },
+  { id: 'banhxeo', label: 'Bánh Xèo', price: 40, unlockLv: 12, cost: 250 },
+  { id: 'goicuon', label: 'Gỏi Cuốn Xanh', price: 48, unlockLv: 16, cost: 340 },
+  { id: 'caolau', label: 'Cao Lầu Hội An', price: 58, unlockLv: 20, cost: 450 },
+  { id: 'bunbo', label: 'Bún Bò Huế', price: 70, unlockLv: 25, cost: 600 },
+  { id: 'chesen', label: 'Chè Hạt Sen', price: 84, unlockLv: 30, cost: 780 },
+  { id: 'caphe', label: 'Cà Phê Sữa Đá', price: 100, unlockLv: 36, cost: 980 },
+  { id: 'launam', label: 'Lẩu Nấm Rừng Xanh', price: 125, unlockLv: 42, cost: 1250 },
 ] as const;
 
 export type DishId = (typeof DISHES)[number]['id'];
 
 export const STAFF_TYPES = [
-  { id: 'waiter', label: 'Thú phục vụ', desc: 'Phục vụ món nhanh hơn 60%', cost: 120 },
-  { id: 'cashier', label: 'Thú thu ngân', desc: 'Tip tăng 30%', cost: 180 },
-  { id: 'cleaner', label: 'Thú dọn dẹp', desc: 'Tự gom Nón Lá trên sàn', cost: 150 },
+  { id: 'waiter', label: 'Thú phục vụ', desc: 'Bưng món nhanh hơn 60%', cost: 120, unlockLv: 1 },
+  { id: 'cleaner', label: 'Thú dọn dẹp', desc: 'Tự gom Nón Lá rơi trên sàn', cost: 160, unlockLv: 3 },
+  { id: 'cashier', label: 'Thú thu ngân', desc: 'Tăng 35% tiền tip mỗi bàn', cost: 220, unlockLv: 6 },
+  { id: 'chef_panda', label: 'Đầu bếp Gấu Trúc', desc: 'Tăng 30% giá trị mọi món ăn', cost: 350, unlockLv: 12 },
+  { id: 'guard_dog', label: 'Bảo vệ Cún Vàng', desc: 'Tự động đuổi Trộm & Chồn Hôi', cost: 480, unlockLv: 18 },
+  { id: 'musician', label: 'Nhạc công Sóc Nhỏ', desc: 'Tự động mời khách mới mỗi 7 giây', cost: 650, unlockLv: 25 },
 ] as const;
 
 export type StaffId = (typeof STAFF_TYPES)[number]['id'];
 
 export const UPGRADES = [
-  { id: 'tablesLevel', label: 'Bàn gỗ tre', costs: [80, 160], desc: 'Thêm khách & tip cao hơn' },
-  { id: 'counterLevel', label: 'Quầy thu ngân', costs: [100, 200], desc: 'Phục vụ nhanh hơn' },
-  { id: 'kitchenLevel', label: 'Gian bếp', costs: [120, 240], desc: 'Nấu món đắt hơn' },
+  {
+    id: 'tablesLevel',
+    label: 'Bàn gỗ tre & Khăn lụa',
+    costs: [70, 130, 210, 310, 440, 600, 800, 1050, 1350],
+    desc: 'Mở rộng thêm bàn ăn & tăng 15% tip/cấp',
+  },
+  {
+    id: 'counterLevel',
+    label: 'Quầy thu ngân & Hũ lộc',
+    costs: [90, 160, 250, 370, 520, 700, 920],
+    desc: 'Tăng 20% tốc độ phục vụ & thanh toán/cấp',
+  },
+  {
+    id: 'kitchenLevel',
+    label: 'Gian bếp & Nồi đồng',
+    costs: [110, 190, 300, 440, 610, 820, 1080, 1380, 1750],
+    desc: 'Nấu món đậm đà, tăng 18% giá món/cấp',
+  },
+  {
+    id: 'decorLevel',
+    label: 'Đèn lồng & Tranh Đông Hồ',
+    costs: [85, 150, 240, 360, 500, 680, 900],
+    desc: 'Trang trí quán rực rỡ, hút thêm Phú Ông',
+  },
+  {
+    id: 'gardenLevel',
+    label: 'Vườn rau hữu cơ & Hồ sen',
+    costs: [100, 180, 280, 410, 580, 780],
+    desc: 'Tăng tỉ lệ rơi Điểm Sao Xanh khi thu hoạch',
+  },
+  {
+    id: 'teaStationLevel',
+    label: 'Trạm trà sen & Chè mát',
+    costs: [95, 170, 265, 390, 540, 730],
+    desc: 'Khách thưởng trà tặng thêm Nón Lá mỗi lượt',
+  },
 ] as const;
 
 export type UpgradeId = (typeof UPGRADES)[number]['id'];
@@ -77,16 +122,15 @@ interface Sparkle {
   size: number;
 }
 
-// ----- Random events -----
 export type EventKind = 'tycoon' | 'skunk' | 'thief';
 
 interface GameEvent {
   kind: EventKind;
   x: number;
   y: number;
-  timer: number; // remaining seconds
-  taps: number; // taps so far
-  hits: number; // hits needed (skunk) or thief hp
+  timer: number;
+  taps: number;
+  hits: number;
   speed: number;
   fleeing: boolean;
   sparkleTimer: number;
@@ -97,25 +141,25 @@ interface GameEvent {
 export const TYCOON_TAP_TIME = 10;
 export const SKUNK_HITS_NEEDED = 3;
 
-const TABLE_POSITIONS = [
-  { x: 110, y: 250 },
-  { x: 280, y: 250 },
-  { x: 450, y: 250 },
-  { x: 110, y: 340 },
-  { x: 280, y: 340 },
-  { x: 450, y: 340 },
+const ALL_TABLE_POSITIONS = [
+  { x: 115, y: 245 },
+  { x: 275, y: 245 },
+  { x: 435, y: 245 },
+  { x: 115, y: 340 },
+  { x: 275, y: 340 },
+  { x: 435, y: 340 },
 ];
 
 const CANVAS_W = 640;
 const CANVAS_H = 420;
-const FLOOR_Y = 415;
+const FLOOR_Y = 412;
 
 export interface GameCallbacks {
   onCoins: (n: number) => void;
   onStars: (n: number) => void;
+  onXp?: (xp: number) => void;
   onEvent?: (kind: EventKind) => void;
   onEventEnd?: (kind: EventKind, resolved: 'success' | 'fail') => void;
-  getServedCount?: () => number;
   getState: () => GameStateData & { penalty: boolean; co2OverBy?: number };
 }
 
@@ -129,6 +173,8 @@ export class GameEngine {
   private sparkles: Sparkle[] = [];
   private nextId = 1;
   private cleanerTimer = 0;
+  private musicianTimer = 0;
+  private guardTimer = 0;
   private eventCooldown = 8;
   public servedTotal = 0;
   public activeEvent: GameEvent | null = null;
@@ -156,10 +202,13 @@ export class GameEngine {
     cancelAnimationFrame(this.raf);
   }
 
-  /** Spawn the thief manually — driven by CO2 overage from Page 1 */
+  private getActiveTables(tablesLevel: number) {
+    const count = Math.min(ALL_TABLE_POSITIONS.length, 3 + Math.floor((tablesLevel - 1) / 2));
+    return ALL_TABLE_POSITIONS.slice(0, count);
+  }
+
   spawnThief(overByKg: number) {
     if (this.activeEvent) return;
-    // faster the more you're over
     const speed = 90 + Math.min(160, overByKg * 40);
     this.activeEvent = {
       kind: 'thief',
@@ -178,28 +227,28 @@ export class GameEngine {
 
   private spawnRandomEvent() {
     if (this.activeEvent) return;
-    const roll = Math.random();
-    const kind: EventKind = roll < 0.45 ? 'tycoon' : 'skunk';
+    const st = this.cb.getState();
+    const tycoonChance = Math.min(0.75, 0.45 + (st.decorLevel - 1) * 0.04);
+    const kind: EventKind = Math.random() < tycoonChance ? 'tycoon' : 'skunk';
     if (kind === 'tycoon') {
       this.activeEvent = {
         kind,
         x: -50,
-        y: 240,
+        y: 235,
         timer: 0,
         taps: 0,
         hits: 0,
-        speed: 80,
+        speed: 85,
         fleeing: false,
         sparkleTimer: 0,
         direction: 1,
+        targetXSafe: 320,
       };
-      // enters to a random x then stays
-      this.activeEvent.targetXSafe = 320;
     } else {
       this.activeEvent = {
         kind,
         x: -40,
-        y: 260,
+        y: 265,
         timer: 0,
         taps: 0,
         hits: SKUNK_HITS_NEEDED,
@@ -212,11 +261,10 @@ export class GameEngine {
     this.cb.onEvent?.(kind);
   }
 
-  /** Player tapped canvas at canvas coords — returns handled event kind or null */
   handleTap(x: number, y: number): { kind: EventKind; hit: boolean } | null {
     const ev = this.activeEvent;
     if (!ev || ev.fleeing) return null;
-    const radius = ev.kind === 'tycoon' ? 48 : 34;
+    const radius = ev.kind === 'tycoon' ? 52 : 38;
     const dx = x - ev.x;
     const dy = y - ev.y;
     if (Math.hypot(dx, dy) > radius) return { kind: ev.kind, hit: false };
@@ -224,19 +272,20 @@ export class GameEngine {
     if (ev.kind === 'tycoon') {
       ev.taps++;
       ev.sparkleTimer = 0.2;
-      // coin shower
+      const st = this.cb.getState();
+      const bonus = 5 + Math.floor(st.level * 0.4);
       for (let i = 0; i < 3; i++) {
         this.coins.push({
           x: ev.x + (Math.random() * 60 - 30),
           y: ev.y + 20,
           vy: -150 - Math.random() * 80,
           vx: Math.random() * 60 - 30,
-          value: 5 + Math.floor(Math.random() * 8),
+          value: bonus + Math.floor(Math.random() * 6),
           collected: false,
           big: true,
         });
       }
-      if (ev.taps % 6 === 0) {
+      if (ev.taps % 5 === 0) {
         this.cb.onStars(1);
       }
       return { kind: 'tycoon', hit: true };
@@ -244,6 +293,7 @@ export class GameEngine {
     if (ev.kind === 'skunk') {
       ev.taps++;
       if (ev.taps >= ev.hits) {
+        this.cb.onXp?.(20);
         this.resolveEvent('success');
       }
       return { kind: 'skunk', hit: true };
@@ -252,6 +302,7 @@ export class GameEngine {
       ev.taps++;
       ev.hits--;
       if (ev.hits <= 0) {
+        this.cb.onXp?.(25);
         this.resolveEvent('success');
       }
       return { kind: 'thief', hit: true };
@@ -265,34 +316,39 @@ export class GameEngine {
     this.cb.onEventEnd?.(ev.kind, resolved);
     ev.fleeing = true;
     if (ev.kind === 'tycoon') {
-      // big farewell bonus
+      const st = this.cb.getState();
       this.coins.push({
         x: ev.x,
         y: ev.y + 20,
         vy: -200,
         vx: 0,
-        value: 60,
+        value: 60 + st.level * 4,
         collected: false,
         big: true,
       });
-      this.sparkles.push({ x: ev.x, y: ev.y, life: 1, size: 30 });
+      this.cb.onXp?.(30);
+      this.sparkles.push({ x: ev.x, y: ev.y, life: 1, size: 32 });
     }
   }
 
   private clearEvent() {
     this.activeEvent = null;
-    this.eventCooldown = 14 + Math.random() * 10;
+    this.eventCooldown = 13 + Math.random() * 9;
   }
 
   invite() {
-    const taken = new Set(this.customers.filter((c) => c.state !== 'leaving').map((c) => c.seatedTable));
-    const freeTable = TABLE_POSITIONS.findIndex((_, i) => !taken.has(i));
-    if (freeTable === -1) return false;
-    const types: CustomerType[] = ['dog', 'cat', 'hedgehog', 'sparrow', 'rabbit'];
-    const type = types[Math.floor(Math.random() * types.length)];
     const st = this.cb.getState();
-    const dish = st.unlockedDishes[Math.floor(Math.random() * st.unlockedDishes.length)] as DishId;
-    const tp = TABLE_POSITIONS[freeTable];
+    const tables = this.getActiveTables(st.tablesLevel);
+    const taken = new Set(
+      this.customers.filter((c) => c.state !== 'leaving').map((c) => c.seatedTable),
+    );
+    const freeTable = tables.findIndex((_, i) => !taken.has(i));
+    if (freeTable === -1) return false;
+    const types: CustomerType[] = ['dog', 'cat', 'hedgehog', 'sparrow', 'rabbit', 'panda'];
+    const type = types[Math.floor(Math.random() * types.length)];
+    const pool = st.unlockedDishes.length > 0 ? st.unlockedDishes : ['pho'];
+    const dish = pool[Math.floor(Math.random() * pool.length)] as DishId;
+    const tp = tables[freeTable];
     this.customers.push({
       id: this.nextId++,
       type,
@@ -306,7 +362,7 @@ export class GameEngine {
       orderTimer: 0,
       bubbleTimer: 0,
       bubbleText: null,
-      speed: 70 + Math.random() * 40,
+      speed: 75 + Math.random() * 40,
       seatedTable: freeTable,
     });
     return true;
@@ -333,16 +389,32 @@ export class GameEngine {
     const hasWaiter = st.staff.includes('waiter');
     const hasCleaner = st.staff.includes('cleaner');
     const hasCashier = st.staff.includes('cashier');
+    const hasPandaChef = st.staff.includes('chef_panda');
+    const hasGuard = st.staff.includes('guard_dog');
+    const hasMusician = st.staff.includes('musician');
+
     const speedMul = (st.penalty ? 0.55 : 1) * (1 + (st.counterLevel - 1) * 0.2);
 
-    // random event spawner (never while thief is around)
     this.eventCooldown -= dt;
     if (this.eventCooldown <= 0 && !this.activeEvent && !st.penalty) {
       this.spawnRandomEvent();
     }
 
-    // ----- event updates -----
-    if (this.activeEvent) this.updateEvent(dt);
+    if (this.activeEvent) {
+      this.updateEvent(dt);
+      // Guard dog automatically helps chase off skunk/thief!
+      if (
+        hasGuard &&
+        !this.activeEvent.fleeing &&
+        (this.activeEvent.kind === 'skunk' || this.activeEvent.kind === 'thief')
+      ) {
+        this.guardTimer += dt;
+        if (this.guardTimer >= 0.7) {
+          this.guardTimer = 0;
+          this.handleTap(this.activeEvent.x, this.activeEvent.y);
+        }
+      }
+    }
 
     for (const c of this.customers) {
       if (c.state === 'entering') {
@@ -351,7 +423,8 @@ export class GameEngine {
         const dist = Math.hypot(dx, dy);
         if (dist < 4) {
           c.state = 'ordering';
-          c.bubbleText = `Cho 1 ${DISHES.find((d) => d.id === c.dish)!.label}!`;
+          const dishObj = DISHES.find((d) => d.id === c.dish) ?? DISHES[0];
+          c.bubbleText = `1 ${dishObj.label}!`;
           c.bubbleTimer = 999;
         } else {
           c.x += (dx / dist) * c.speed * dt;
@@ -359,38 +432,41 @@ export class GameEngine {
         }
       } else if (c.state === 'ordering') {
         c.orderTimer += dt * speedMul * (hasWaiter ? 1.6 : 1);
-        if (c.orderTimer > 3) {
+        if (c.orderTimer > 2.8) {
           c.state = 'eating';
           c.bubbleText = null;
-          c.eatTimer = 4 + Math.random() * 3;
+          c.eatTimer = 3.8 + Math.random() * 2.5;
         }
       } else if (c.state === 'eating') {
         c.eatTimer -= dt * speedMul * (hasWaiter ? 1.3 : 1);
         if (c.eatTimer <= 0) {
           c.state = 'leaving';
-          c.bubbleText = 'Ngon quá!';
+          c.bubbleText = 'Tuyệt cú mèo!';
           c.bubbleTimer = 2;
-          const dish = DISHES.find((d) => d.id === c.dish)!;
+          const dish = DISHES.find((d) => d.id === c.dish) ?? DISHES[0];
+          const kitchenMul = 1 + (st.kitchenLevel - 1) * 0.18 + (hasPandaChef ? 0.3 : 0);
           const tipMul =
-            (hasCashier ? 1.3 : 1) *
+            (hasCashier ? 1.35 : 1) *
             (1 + (st.tablesLevel - 1) * 0.15) *
             (st.penalty ? 0.5 : 1);
-          const value = Math.max(1, Math.round(dish.price * tipMul));
+          const teaBonus = (st.teaStationLevel - 1) * 3;
+          const value = Math.max(1, Math.round(dish.price * kitchenMul * tipMul + teaBonus));
           this.coins.push({
             x: c.x + (Math.random() * 24 - 12),
             y: c.y + 30,
-            vy: -60,
+            vy: -65,
             vx: 0,
             value,
             collected: false,
           });
           this.servedTotal++;
+          this.cb.onXp?.(12 + Math.floor(dish.price * 0.25));
         }
       } else if (c.state === 'leaving' || c.state === 'fleeing') {
         c.bubbleTimer -= dt;
         if (c.bubbleTimer <= 0) c.bubbleText = null;
         c.x -= c.speed * (c.state === 'fleeing' ? 3 : 1.5) * dt;
-        if (c.state === 'fleeing') c.bubbleText = c.bubbleText ?? 'Trốn thôi!';
+        if (c.state === 'fleeing') c.bubbleText = c.bubbleText ?? 'Chạy mau!';
       }
       if (c.bubbleText && c.state !== 'ordering') {
         c.bubbleTimer -= dt;
@@ -406,7 +482,13 @@ export class GameEngine {
     }
 
     if (Math.random() < dt * 2.5) {
-      this.smokes.push({ x: 585 + Math.random() * 20, y: 140, r: 3 + Math.random() * 4, alpha: 0.6, color: '#EDE5D5' });
+      this.smokes.push({
+        x: 585 + Math.random() * 20,
+        y: 135,
+        r: 3 + Math.random() * 4,
+        alpha: 0.6,
+        color: '#EDE5D5',
+      });
     }
     for (const s of this.smokes) {
       s.y -= 22 * dt;
@@ -423,10 +505,18 @@ export class GameEngine {
 
     if (hasCleaner) {
       this.cleanerTimer += dt;
-      if (this.cleanerTimer > 5) {
+      if (this.cleanerTimer > 4.5) {
         this.cleanerTimer = 0;
         const total = this.collectCoins();
         if (total > 0) this.cb.onCoins(total);
+      }
+    }
+
+    if (hasMusician) {
+      this.musicianTimer += dt;
+      if (this.musicianTimer > 7) {
+        this.musicianTimer = 0;
+        this.invite();
       }
     }
   }
@@ -437,7 +527,6 @@ export class GameEngine {
 
     if (ev.kind === 'tycoon') {
       if (!ev.fleeing) {
-        // walk in first, then stand still while the clock runs
         const tx = ev.targetXSafe ?? 320;
         if (ev.x < tx) ev.x = Math.min(tx, ev.x + ev.speed * dt);
         ev.timer += dt;
@@ -448,7 +537,6 @@ export class GameEngine {
         ev.x += 160 * dt;
         if (ev.x > CANVAS_W + 60) this.clearEvent();
       }
-      // sparkles aura
       if (!ev.fleeing && Math.random() < dt * 12) {
         this.sparkles.push({
           x: ev.x + (Math.random() * 70 - 35),
@@ -462,7 +550,6 @@ export class GameEngine {
 
     if (ev.kind === 'skunk') {
       if (!ev.fleeing) {
-        // wander into the middle, stink
         ev.x += ev.speed * dt * ev.direction;
         if (ev.x > 400) ev.direction = -1;
         if (ev.x < 60) ev.direction = 1;
@@ -476,8 +563,7 @@ export class GameEngine {
             color: '#8BC48A',
           });
         }
-        // scare nearby customers after 2s of stink
-        if (ev.timer > 2) {
+        if (ev.timer > 2.2) {
           for (const c of this.customers) {
             if (c.state === 'ordering' || c.state === 'eating') {
               c.state = 'fleeing';
@@ -496,10 +582,8 @@ export class GameEngine {
 
     if (ev.kind === 'thief') {
       if (!ev.fleeing) {
-        // moves right, grabs coins when passing them
         ev.x += ev.speed * dt;
         ev.y = 300 + Math.sin(ev.x / 40) * 30;
-        // steal nearby coins
         for (const coin of this.coins) {
           if (!coin.collected && Math.hypot(coin.x - ev.x, coin.y - ev.y) < 30) {
             coin.collected = true;
@@ -508,13 +592,12 @@ export class GameEngine {
             coin.vy = 0;
           }
         }
-        // escaped with coins?
         if (ev.x > CANVAS_W + 40) {
-          const stolen = this.coins.filter((c) => c.collected).reduce((s, c) => s + c.value, 0);
+          const stolen = this.coins
+            .filter((c) => c.collected)
+            .reduce((s, c) => s + c.value, 0);
           this.coins = this.coins.filter((c) => !c.collected);
-          if (stolen > 0) {
-            this.cb.onCoins(-stolen);
-          }
+          if (stolen > 0) this.cb.onCoins(-stolen);
           this.resolveEvent('fail');
         }
       } else {
@@ -528,10 +611,12 @@ export class GameEngine {
     const ctx = this.ctx!;
     const st = this.cb.getState();
     ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-    this.drawBackground();
+    this.drawBackground(st.decorLevel, st.level);
+    this.drawGardenAndTea(st.gardenLevel, st.teaStationLevel);
     this.drawKitchen(st.kitchenLevel);
     this.drawCounter(st.counterLevel);
     this.drawTables(st.tablesLevel);
+    this.drawStaffBadges(st.staff);
 
     const sorted = [...this.customers].sort((a, b) => a.y - b.y);
     for (const c of sorted) this.drawCustomer(c);
@@ -557,177 +642,14 @@ export class GameEngine {
     }
   }
 
-  private drawEvent(ev: GameEvent) {
+  private drawBackground(decorLevel: number, gameLevel: number) {
     const ctx = this.ctx!;
-    ctx.save();
-    ctx.strokeStyle = '#4A3F35';
-    ctx.lineWidth = 2.5;
-
-    if (ev.kind === 'tycoon') {
-      // fancy pig — "Đại gia Phú Ông"
-      const wobble = Math.sin(performance.now() / 100) * 3;
-      // body
-      ctx.fillStyle = '#F4B6C2';
-      ctx.beginPath();
-      ctx.ellipse(ev.x, ev.y + wobble, 44, 34, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // head
-      ctx.fillStyle = '#F9C9D4';
-      ctx.beginPath();
-      ctx.arc(ev.x + 34, ev.y - 18 + wobble, 24, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // snout
-      ctx.fillStyle = '#E8919F';
-      ctx.beginPath();
-      ctx.ellipse(ev.x + 52, ev.y - 14 + wobble, 9, 6, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // eyes with monocle
-      ctx.fillStyle = '#4A3F35';
-      ctx.beginPath();
-      ctx.arc(ev.x + 30, ev.y - 24 + wobble, 2.5, 0, Math.PI * 2);
-      ctx.arc(ev.x + 44, ev.y - 24 + wobble, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#B8860B';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(ev.x + 44, ev.y - 24 + wobble, 7, 0, Math.PI * 2);
-      ctx.moveTo(ev.x + 51, ev.y - 24 + wobble);
-      ctx.lineTo(ev.x + 56, ev.y - 16 + wobble);
-      ctx.stroke();
-      ctx.strokeStyle = '#4A3F35';
-      // gold hat
-      ctx.fillStyle = '#FFD700';
-      ctx.beginPath();
-      ctx.moveTo(ev.x + 18, ev.y - 38 + wobble);
-      ctx.lineTo(ev.x + 34, ev.y - 58 + wobble);
-      ctx.lineTo(ev.x + 50, ev.y - 38 + wobble);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // ears
-      ctx.fillStyle = '#F4B6C2';
-      ctx.beginPath();
-      ctx.moveTo(ev.x + 16, ev.y - 34 + wobble);
-      ctx.lineTo(ev.x + 8, ev.y - 46 + wobble);
-      ctx.lineTo(ev.x + 24, ev.y - 42 + wobble);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // timer ring + label
-      const remain = Math.max(0, TYCOON_TAP_TIME - ev.timer);
-      ctx.fillStyle = '#4A3F35';
-      ctx.font = 'bold 15px "Patrick Hand", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(`Phú Ông — Bấm! ⏱${remain.toFixed(0)}s`, ev.x, ev.y + 62);
-      ctx.fillStyle = '#FFD700';
-      ctx.font = 'bold 13px "Quicksand", sans-serif';
-      ctx.fillText(`+${ev.taps * 3} Nón Lá`, ev.x, ev.y + 78);
-    } else if (ev.kind === 'skunk') {
-      // skunk
-      const bob = Math.sin(performance.now() / 150) * 2;
-      ctx.fillStyle = '#3A3A3A';
-      ctx.beginPath();
-      ctx.ellipse(ev.x, ev.y + bob, 28, 18, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // white stripe
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.ellipse(ev.x - 4, ev.y - 6 + bob, 18, 4, -0.2, 0, Math.PI * 2);
-      ctx.fill();
-      // head
-      ctx.fillStyle = '#3A3A3A';
-      ctx.beginPath();
-      ctx.arc(ev.x - 24, ev.y - 6 + bob, 13, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // tail up
-      ctx.beginPath();
-      ctx.ellipse(ev.x + 30, ev.y - 14 + bob, 12, 9, 0.6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.ellipse(ev.x + 32, ev.y - 16 + bob, 6, 3, 0.6, 0, Math.PI * 2);
-      ctx.fill();
-      // eyes
-      ctx.fillStyle = '#E86A5B';
-      ctx.beginPath();
-      ctx.arc(ev.x - 28, ev.y - 9 + bob, 2, 0, Math.PI * 2);
-      ctx.arc(ev.x - 20, ev.y - 9 + bob, 2, 0, Math.PI * 2);
-      ctx.fill();
-      // hit counter
-      const remain = SKUNK_HITS_NEEDED - ev.taps;
-      ctx.fillStyle = '#4A3F35';
-      ctx.font = 'bold 15px "Patrick Hand", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(`Chồn Hôi! Bấm ${remain} lần để đuổi`, ev.x, ev.y + 44);
-    } else if (ev.kind === 'thief') {
-      // sneaky raccoon thief with sack
-      const bob = Math.sin(performance.now() / 90) * 2;
-      ctx.fillStyle = '#6E6259';
-      ctx.beginPath();
-      ctx.ellipse(ev.x, ev.y + bob, 24, 17, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // mask
-      ctx.fillStyle = '#2E2A26';
-      ctx.beginPath();
-      ctx.ellipse(ev.x - 10, ev.y - 8 + bob, 12, 5, -0.1, 0, Math.PI * 2);
-      ctx.fill();
-      // head
-      ctx.fillStyle = '#6E6259';
-      ctx.beginPath();
-      ctx.arc(ev.x - 20, ev.y - 10 + bob, 12, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // eyes (white in mask)
-      ctx.fillStyle = '#FFF';
-      ctx.beginPath();
-      ctx.arc(ev.x - 24, ev.y - 11 + bob, 3, 0, Math.PI * 2);
-      ctx.arc(ev.x - 16, ev.y - 11 + bob, 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#4A3F35';
-      ctx.beginPath();
-      ctx.arc(ev.x - 24, ev.y - 11 + bob, 1.5, 0, Math.PI * 2);
-      ctx.arc(ev.x - 16, ev.y - 11 + bob, 1.5, 0, Math.PI * 2);
-      ctx.fill();
-      // stolen sack
-      ctx.fillStyle = '#B08B5B';
-      ctx.beginPath();
-      ctx.arc(ev.x + 28, ev.y - 4 + bob, 13, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = '#8B5A2B';
-      ctx.beginPath();
-      ctx.moveTo(ev.x + 22, ev.y - 12 + bob);
-      ctx.lineTo(ev.x + 34, ev.y - 12 + bob);
-      ctx.stroke();
-      // health bar
-      const maxHits = 8;
-      const pct = Math.max(0, ev.hits / maxHits);
-      ctx.strokeStyle = '#4A3F35';
-      ctx.strokeRect(ev.x - 30, ev.y + 26, 60, 8);
-      ctx.fillStyle = '#E86A5B';
-      ctx.fillRect(ev.x - 28, ev.y + 28, 56 * pct, 4);
-      ctx.fillStyle = '#4A3F35';
-      ctx.font = 'bold 15px "Patrick Hand", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('Kẻ Trộm! Bấm để chặn!', ev.x, ev.y + 50);
-    }
-    ctx.restore();
-  }
-
-  private drawBackground() {
-    const ctx = this.ctx!;
-    ctx.fillStyle = '#F5E6C8';
+    // Wall & wooden floor evolve as level grows
+    ctx.fillStyle = gameLevel >= 25 ? '#F9EDD2' : '#F5E6C8';
     ctx.fillRect(0, 0, CANVAS_W, 200);
-    ctx.fillStyle = '#DCA75E';
+    ctx.fillStyle = gameLevel >= 30 ? '#C98A42' : '#DCA75E';
     ctx.fillRect(0, 200, CANVAS_W, CANVAS_H - 200);
-    ctx.strokeStyle = '#C78F49';
+    ctx.strokeStyle = '#B87D38';
     ctx.lineWidth = 2;
     for (let i = 1; i < 6; i++) {
       ctx.beginPath();
@@ -735,40 +657,133 @@ export class GameEngine {
       ctx.lineTo(CANVAS_W, 200 + i * 38);
       ctx.stroke();
     }
-    // bamboo decor
+
+    // Bamboo screen
     ctx.fillStyle = '#B8CE8A';
     ctx.strokeStyle = '#4A3F35';
     ctx.lineWidth = 1.5;
-    for (let i = 0; i < 5; i++) {
-      ctx.fillRect(25 + i * 16, 40, 7, 115);
-      ctx.strokeRect(25 + i * 16, 40, 7, 115);
+    const stalks = Math.min(7, 4 + Math.floor(decorLevel / 2));
+    for (let i = 0; i < stalks; i++) {
+      ctx.fillRect(18 + i * 14, 42, 7, 115);
+      ctx.strokeRect(18 + i * 14, 42, 7, 115);
     }
-    // lantern
-    ctx.fillStyle = '#E86A5B';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(70, 10);
-    ctx.lineTo(70, 30);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(70, 45, 20, 15, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    // sign
-    ctx.fillStyle = '#8B5A2B';
-    ctx.fillRect(210, 12, 220, 38);
-    ctx.strokeStyle = '#4A3F35';
+
+    // Red lanterns (more lanterns as decorLevel grows)
+    const lanternCount = Math.min(4, 1 + Math.floor(decorLevel / 2));
+    for (let i = 0; i < lanternCount; i++) {
+      const lx = i === 0 ? 68 : i === 1 ? 155 : i === 2 ? 465 : 535;
+      ctx.strokeStyle = '#4A3F35';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(lx, 10);
+      ctx.lineTo(lx, 28);
+      ctx.stroke();
+      ctx.fillStyle = i % 2 === 0 ? '#E86A5B' : '#F5B841';
+      ctx.beginPath();
+      ctx.ellipse(lx, 43, 17, 13, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Dong Ho folk painting on wall at decorLevel >= 3
+    if (decorLevel >= 3) {
+      ctx.fillStyle = '#FFFDF6';
+      ctx.strokeStyle = '#8B5A2B';
+      ctx.lineWidth = 2.5;
+      ctx.fillRect(130, 68, 54, 44);
+      ctx.strokeRect(130, 68, 54, 44);
+      ctx.fillStyle = '#E86A5B';
+      ctx.beginPath();
+      ctx.arc(157, 90, 11, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Apricot blossom tree in pot at decorLevel >= 5
+    if (decorLevel >= 5) {
+      ctx.fillStyle = '#B05B3A';
+      ctx.strokeStyle = '#4A3F35';
+      ctx.fillRect(190, 165, 24, 22);
+      ctx.strokeRect(190, 165, 24, 22);
+      ctx.fillStyle = '#FFD166';
+      for (const [bx, by] of [
+        [195, 152],
+        [208, 148],
+        [202, 138],
+        [214, 156],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(bx, by, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Restaurant Signboard (upgrades with level)
+    ctx.fillStyle = gameLevel >= 35 ? '#7A3E1D' : '#8B5A2B';
+    ctx.fillRect(205, 12, 230, 40);
+    ctx.strokeStyle = gameLevel >= 20 ? '#FFD700' : '#4A3F35';
     ctx.lineWidth = 2.5;
-    ctx.strokeRect(210, 12, 220, 38);
+    ctx.strokeRect(205, 12, 230, 40);
     ctx.fillStyle = '#FFF3DC';
-    ctx.font = 'bold 20px "Patrick Hand", sans-serif';
+    ctx.font = 'bold 18px "Patrick Hand", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('QUÁN ĂN VIỆT NAM', 320, 38);
+    ctx.fillText(`QUÁN ĂN VIỆT NAM · LV.${gameLevel}`, 320, 38);
+  }
+
+  private drawGardenAndTea(gardenLevel: number, teaLevel: number) {
+    const ctx = this.ctx!;
+    ctx.strokeStyle = '#4A3F35';
+    ctx.lineWidth = 2;
+
+    // Organic herb planters on left wall
+    if (gardenLevel >= 2) {
+      ctx.fillStyle = '#A97142';
+      ctx.fillRect(16, 174, 68, 22);
+      ctx.strokeRect(16, 174, 68, 22);
+      ctx.fillStyle = '#6FB95C';
+      for (let i = 0; i < Math.min(5, gardenLevel); i++) {
+        ctx.beginPath();
+        ctx.arc(26 + i * 12, 170, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // Lotus tub at gardenLevel >= 4
+    if (gardenLevel >= 4) {
+      ctx.fillStyle = '#7EC4CF';
+      ctx.beginPath();
+      ctx.ellipse(54, 212, 26, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#F79AC0';
+      ctx.beginPath();
+      ctx.arc(54, 210, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Tea & Sweet Soup station next to counter
+    if (teaLevel >= 2) {
+      ctx.fillStyle = '#D9B382';
+      ctx.fillRect(382, 162, 52, 42);
+      ctx.strokeRect(382, 162, 52, 42);
+      ctx.fillStyle = '#8B5A2B';
+      ctx.beginPath();
+      ctx.arc(398, 154, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (teaLevel >= 4) {
+        ctx.fillStyle = '#A7D58A';
+        ctx.beginPath();
+        ctx.arc(420, 155, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
   }
 
   private drawCounter(level: number) {
     const ctx = this.ctx!;
-    ctx.fillStyle = '#A97142';
+    ctx.fillStyle = level >= 5 ? '#8B5A2B' : '#A97142';
     ctx.strokeStyle = '#4A3F35';
     ctx.lineWidth = 2.5;
     ctx.fillRect(445, 155, 90, 55);
@@ -797,16 +812,18 @@ export class GameEngine {
       ctx.fillRect(485, 140, 15, 13);
       ctx.strokeRect(485, 140, 15, 13);
     }
-    if (level >= 3) {
-      ctx.fillStyle = '#A7D58A';
-      ctx.fillRect(508, 135, 18, 18);
-      ctx.strokeRect(508, 135, 18, 18);
+    if (level >= 4) {
+      ctx.fillStyle = '#FFD700';
+      ctx.beginPath();
+      ctx.arc(516, 144, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     }
   }
 
   private drawKitchen(level: number) {
     const ctx = this.ctx!;
-    ctx.fillStyle = '#E8D5B0';
+    ctx.fillStyle = level >= 6 ? '#F3DFBA' : '#E8D5B0';
     ctx.strokeStyle = '#4A3F35';
     ctx.lineWidth = 2.5;
     ctx.fillRect(575, 85, 65, 125);
@@ -814,11 +831,12 @@ export class GameEngine {
     ctx.fillStyle = '#6E5C4A';
     ctx.fillRect(585, 178, 50, 30);
     ctx.strokeRect(585, 178, 50, 30);
-    ctx.fillStyle = '#8B8B8B';
+    ctx.fillStyle = level >= 5 ? '#D49B35' : '#8B8B8B';
     ctx.beginPath();
     ctx.arc(610, 176, 13, Math.PI, 0);
     ctx.fill();
     ctx.stroke();
+    // Chef bear
     ctx.fillStyle = '#C08A4A';
     ctx.beginPath();
     ctx.arc(600, 150, 12, 0, Math.PI * 2);
@@ -839,20 +857,26 @@ export class GameEngine {
     ctx.arc(600, 134, 9, Math.PI, 0);
     ctx.fill();
     ctx.stroke();
-    if (level >= 2) {
+    if (level >= 3) {
       ctx.fillStyle = '#F5C97B';
       ctx.beginPath();
       ctx.arc(630, 170, 7, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
+    if (level >= 7) {
+      ctx.fillStyle = '#E86A5B';
+      ctx.fillRect(584, 96, 12, 16);
+      ctx.strokeRect(584, 96, 12, 16);
+    }
   }
 
   private drawTables(level: number) {
     const ctx = this.ctx!;
-    const colors = ['#C08A4A', '#A97142', '#8B5A2B'][level - 1] ?? '#C08A4A';
-    for (const tp of TABLE_POSITIONS) {
-      ctx.fillStyle = colors;
+    const tables = this.getActiveTables(level);
+    const woodColor = level >= 7 ? '#7A3E1D' : level >= 4 ? '#9C6234' : '#C08A4A';
+    for (const tp of tables) {
+      ctx.fillStyle = woodColor;
       ctx.strokeStyle = '#4A3F35';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
@@ -866,12 +890,30 @@ export class GameEngine {
       ctx.lineTo(tp.x + 4, tp.y + 36);
       ctx.stroke();
       if (level >= 2) {
-        ctx.fillStyle = '#E86A5B';
+        ctx.fillStyle = level >= 6 ? '#FFD166' : '#E86A5B';
         ctx.beginPath();
-        ctx.ellipse(tp.x, tp.y - 2, 30, 9, 0, 0, Math.PI * 2);
+        ctx.ellipse(tp.x, tp.y - 2, 28, 8, 0, 0, Math.PI * 2);
         ctx.fill();
       }
     }
+  }
+
+  private drawStaffBadges(staff: string[]) {
+    if (staff.length === 0) return;
+    const ctx = this.ctx!;
+    const icons: Record<string, string> = {
+      waiter: '🐱',
+      cleaner: '🦔',
+      cashier: '🐰',
+      chef_panda: '🐼',
+      guard_dog: '🐕',
+      musician: '🐿️',
+    };
+    ctx.font = '18px sans-serif';
+    ctx.textAlign = 'left';
+    staff.forEach((id, idx) => {
+      ctx.fillText(icons[id] ?? '🐾', 235 + idx * 26, 74);
+    });
   }
 
   private drawCustomer(c: Customer) {
@@ -882,6 +924,7 @@ export class GameEngine {
       hedgehog: '#B08B5B',
       sparrow: '#7BA8C9',
       rabbit: '#F0E4D0',
+      panda: '#FFFFFF',
     }[c.type];
     const sitting = c.state === 'ordering' || c.state === 'eating';
     const bx = c.x;
@@ -918,6 +961,12 @@ export class GameEngine {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    } else if (c.type === 'panda') {
+      ctx.fillStyle = '#3A3A3A';
+      ctx.beginPath();
+      ctx.arc(bx - 9, hy - 10, 4.5, 0, Math.PI * 2);
+      ctx.arc(bx + 9, hy - 10, 4.5, 0, Math.PI * 2);
+      ctx.fill();
     } else if (c.type === 'hedgehog') {
       ctx.fillStyle = '#8B5A2B';
       ctx.beginPath();
@@ -970,7 +1019,7 @@ export class GameEngine {
       ctx.fillStyle = '#FFFFFF';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(bx - 42, hy - 58, 84, 24, 8);
+      ctx.roundRect(bx - 46, hy - 58, 92, 24, 8);
       ctx.fill();
       ctx.stroke();
       ctx.beginPath();
@@ -985,6 +1034,64 @@ export class GameEngine {
       ctx.textAlign = 'center';
       ctx.fillText(c.bubbleText, bx, hy - 41);
     }
+  }
+
+  private drawEvent(ev: GameEvent) {
+    const ctx = this.ctx!;
+    ctx.save();
+    ctx.strokeStyle = '#4A3F35';
+    ctx.lineWidth = 2.5;
+
+    if (ev.kind === 'tycoon') {
+      const wobble = Math.sin(performance.now() / 100) * 3;
+      ctx.fillStyle = '#F4B6C2';
+      ctx.beginPath();
+      ctx.ellipse(ev.x, ev.y + wobble, 44, 34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#F9C9D4';
+      ctx.beginPath();
+      ctx.arc(ev.x + 34, ev.y - 18 + wobble, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFD700';
+      ctx.beginPath();
+      ctx.moveTo(ev.x + 18, ev.y - 38 + wobble);
+      ctx.lineTo(ev.x + 34, ev.y - 58 + wobble);
+      ctx.lineTo(ev.x + 50, ev.y - 38 + wobble);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      const remain = Math.max(0, TYCOON_TAP_TIME - ev.timer);
+      ctx.fillStyle = '#4A3F35';
+      ctx.font = 'bold 15px "Patrick Hand", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`Phú Ông — Bấm! ⏱${remain.toFixed(0)}s`, ev.x, ev.y + 58);
+    } else if (ev.kind === 'skunk') {
+      const bob = Math.sin(performance.now() / 150) * 2;
+      ctx.fillStyle = '#3A3A3A';
+      ctx.beginPath();
+      ctx.ellipse(ev.x, ev.y + bob, 28, 18, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      const remain = SKUNK_HITS_NEEDED - ev.taps;
+      ctx.fillStyle = '#4A3F35';
+      ctx.font = 'bold 15px "Patrick Hand", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`Chồn Hôi! Bấm ${remain} lần để đuổi`, ev.x, ev.y + 42);
+    } else if (ev.kind === 'thief') {
+      const bob = Math.sin(performance.now() / 90) * 2;
+      ctx.fillStyle = '#6E6259';
+      ctx.beginPath();
+      ctx.ellipse(ev.x, ev.y + bob, 24, 17, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#4A3F35';
+      ctx.font = 'bold 15px "Patrick Hand", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Kẻ Trộm! Bấm để chặn!', ev.x, ev.y + 46);
+    }
+    ctx.restore();
   }
 
   private drawCoin(coin: Coin) {
