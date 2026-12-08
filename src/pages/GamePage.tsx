@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { Users, Menu, Coins, Star, X, Trophy, Clock, Gift, Lock } from 'lucide-react';
+import { Users, Menu, Coins, Star, X, Trophy, Clock, Gift, Sparkles } from 'lucide-react';
 import { useEco } from '@/context/EcoContext';
 import { today } from '@/lib/supabase';
-import { GameEngine, DISHES, STAFF_TYPES, UPGRADES, type EventKind } from '@/game/GameEngine';
+import {
+  GameEngine,
+  DISHES,
+  STAFF_TYPES,
+  UPGRADES,
+  getUpgradeCost,
+  type EventKind,
+} from '@/game/GameEngine';
 import { QUESTS, questsForToday, isQuestComplete } from '@/game/quests';
 import {
+  applyGameXp,
   MAX_GAME_LEVEL,
   xpNeededForLevel,
-  getRankTitle,
   type QuestProgress,
 } from '@/lib/gameTypes';
 import {
@@ -23,7 +30,7 @@ import {
 type MenuTab = 'devices' | 'dishes' | 'staff';
 
 export default function GamePage() {
-  const { game, profile, saveGame, grantGameXp } = useEco();
+  const { game, profile, saveGame } = useEco();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -98,7 +105,13 @@ export default function GamePage() {
         persistState({ ...cur, stars: cur.stars + n });
       },
       onXp: (xp) => {
-        grantGameXp(xp).catch(() => {});
+        const cur = stateRef.current;
+        const leveled = applyGameXp(cur, xp);
+        if (leveled.level > (cur.level || 1)) {
+          playReward();
+          flash(`🎊 Quán Ăn thăng cấp Lv.${leveled.level}!`);
+        }
+        persistState({ ...leveled, penalty: cur.penalty });
       },
       onEvent: (kind: EventKind) => {
         if (kind === 'tycoon') {
@@ -116,7 +129,7 @@ export default function GamePage() {
       onEventEnd: (kind: EventKind, resolved: 'success' | 'fail') => {
         if (resolved === 'fail' && kind === 'thief') {
           playLoss();
-          flash('Trộm thoát mất rồi!');
+          flash('Trộm thoát mất rồi! Giữ Ví Xám xanh để tránh trộm nhé...');
         }
       },
       getState: () => stateRef.current,
@@ -141,8 +154,7 @@ export default function GamePage() {
       if (!result) return;
       if (result.hit) {
         if (result.kind === 'tycoon') playCoinRain();
-        else if (result.kind === 'skunk') playPoof();
-        else if (result.kind === 'thief') playPoof();
+        else if (result.kind === 'skunk' || result.kind === 'thief') playPoof();
       }
     };
     canvas.addEventListener('pointerdown', onTap);
@@ -177,7 +189,7 @@ export default function GamePage() {
   const handleInvite = () => {
     const ok = engineRef.current?.invite();
     if (ok) playDoorBell();
-    else flash('Hết bàn rồi, chờ khách ăn xong nhé!');
+    else flash('Hết bàn rồi, chờ khách ăn xong hoặc nâng cấp Bàn gỗ tre nhé!');
   };
 
   const handleCollect = () => {
@@ -188,90 +200,92 @@ export default function GamePage() {
       }
       const cur = stateRef.current;
       let stars = cur.stars;
-      const starChance = Math.min(0.75, 0.35 + (cur.gardenLevel - 1) * 0.06);
-      let msg = `Thu hoạch ${total} Nón Lá!`;
-      if (Math.random() < starChance) {
+      let msg = `Thu hoạch ${total} Nón Lá + 5 XP!`;
+      if (Math.random() < 0.35) {
         stars += 1;
-        msg = `Thu hoạch ${total} Nón Lá + 1 Điểm Sao Xanh!`;
+        msg = `Thu hoạch ${total} Nón Lá + 1 Sao Xanh + 5 XP!`;
       }
-      persistState({ ...cur, coins: cur.coins + total, stars });
+      const leveled = applyGameXp({ ...cur, coins: cur.coins + total, stars }, 5);
+      persistState({ ...leveled, penalty: cur.penalty });
       flash(msg);
     } else {
       flash('Chưa có Nón Lá nào trên sàn.');
     }
   };
 
-  const buyUpgrade = async (id: string, maxLevel: number, cost: number) => {
+  const buyUpgrade = (id: string, maxLevel: number, cost: number) => {
     const cur = stateRef.current;
-    const curLv = (cur[id as 'tablesLevel'] ?? 1) as number;
-    if (curLv >= maxLevel) {
+    const currentLv = (cur[id as 'tablesLevel'] ?? 1) as number;
+    if (currentLv >= maxLevel) {
       flash('Đã nâng cấp tối đa!');
       return;
     }
     if (cur.coins < cost) {
-      flash(`Cần ${cost.toLocaleString('vi')} Nón Lá!`);
+      flash(`Cần ${cost} Nón Lá!`);
       return;
     }
-    const nextLv = Math.min(MAX_GAME_LEVEL, cur.level + 1);
-    persistState({
-      ...cur,
-      level: nextLv,
-      coins: cur.coins - cost,
-      [id]: curLv + 1,
-    });
+    const leveled = applyGameXp(
+      { ...cur, coins: cur.coins - cost, [id]: currentLv + 1 },
+      25,
+    );
+    persistState({ ...leveled, penalty: cur.penalty });
     playReward();
-    flash(`Nâng cấp thành công! Quán lên Lv.${nextLv}!`);
+    flash(`Nâng cấp lên Lv.${currentLv + 1} (+25 XP)!`);
   };
 
-  const buyDish = (dishId: string, cost: number, unlockLv: number) => {
+  const buyDish = (dishId: string, cost: number, minLevel: number) => {
     const cur = stateRef.current;
-    if (cur.level < unlockLv) {
-      flash(`Cần Quán Ăn Lv.${unlockLv} để mở món này!`);
+    if ((cur.level || 1) < minLevel) {
+      flash(`Quán cần đạt Lv.${minLevel} để mở món này!`);
       return;
     }
     if (cur.unlockedDishes.includes(dishId)) return;
     if (cur.coins < cost) {
-      flash(`Cần ${cost.toLocaleString('vi')} Nón Lá!`);
+      flash(`Cần ${cost} Nón Lá!`);
       return;
     }
-    persistState({
-      ...cur,
-      coins: cur.coins - cost,
-      unlockedDishes: [...cur.unlockedDishes, dishId],
-    });
+    const leveled = applyGameXp(
+      {
+        ...cur,
+        coins: cur.coins - cost,
+        unlockedDishes: [...cur.unlockedDishes, dishId],
+      },
+      30,
+    );
+    persistState({ ...leveled, penalty: cur.penalty });
     setQuests((q) => ({ ...q, dishesUnlocked: q.dishesUnlocked + 1 }));
     playReward();
-    flash('Đã mở khóa đặc sản mới!');
+    flash('Đã mở khóa món mới (+30 XP)!');
   };
 
-  const hireStaff = (staffId: string, cost: number, unlockLv: number) => {
+  const hireStaff = (staffId: string, cost: number) => {
     const cur = stateRef.current;
-    if (cur.level < unlockLv) {
-      flash(`Cần Quán Ăn Lv.${unlockLv} để thuê nhân viên này!`);
-      return;
-    }
     if (cur.staff.includes(staffId)) return;
     if (cur.coins < cost) {
-      flash(`Cần ${cost.toLocaleString('vi')} Nón Lá!`);
+      flash(`Cần ${cost} Nón Lá!`);
       return;
     }
-    persistState({ ...cur, coins: cur.coins - cost, staff: [...cur.staff, staffId] });
+    const leveled = applyGameXp(
+      { ...cur, coins: cur.coins - cost, staff: [...cur.staff, staffId] },
+      35,
+    );
+    persistState({ ...leveled, penalty: cur.penalty });
     playReward();
-    flash('Đã chiêu mộ nhân viên mới!');
+    flash('Đã thuê nhân viên mới (+35 XP)!');
   };
 
   const claimQuest = (questId: string, reward: number) => {
     const q = questsRef.current;
     if (q.claimed.includes(questId)) return;
     const cur = stateRef.current;
-    persistState({
-      ...cur,
-      coins: cur.coins + reward,
-      quests: { ...q, claimed: [...q.claimed, questId] },
-    });
+    const leveled = applyGameXp(
+      { ...cur, coins: cur.coins + reward, quests: { ...q, claimed: [...q.claimed, questId] } },
+      20,
+    );
+    persistState({ ...leveled, penalty: cur.penalty });
     setQuests((prev) => ({ ...prev, claimed: [...prev.claimed, questId] }));
     playReward();
-    setClaimedFlash(`Đã nhận ${reward.toLocaleString('vi')} Nón Lá!`);
+    setClaimedFlash(`Đã nhận ${reward.toLocaleString('vi')} Nón Lá + 20 XP!`);
     setTimeout(() => setClaimedFlash(null), 2500);
   };
 
@@ -287,62 +301,64 @@ export default function GamePage() {
     (def) => isQuestComplete(def, quests) && !quests.claimed.includes(def.id),
   );
   const questDay = quests.day || today();
-
-  const neededXp = xpNeededForLevel(game.level);
-  const xpPct = game.level >= MAX_GAME_LEVEL ? 100 : Math.min(100, (game.xp / neededXp) * 100);
+  const currentLevel = game.level || 1;
+  const neededXp = xpNeededForLevel(currentLevel);
+  const xpPct = currentLevel >= MAX_GAME_LEVEL ? 100 : Math.min(100, ((game.xp || 0) / neededXp) * 100);
 
   return (
-    <div className="px-3 pt-5 pb-4 space-y-3">
-      <header className="flex items-center justify-between px-1">
-        <div>
-          <h1 className="font-hand text-2xl font-bold text-[#4A3F35]">🍜 Quán Ăn Việt Nam</h1>
-          <p className="text-[11px] font-bold text-[#7A5C38]">
-            {getRankTitle(game.level)} · Cấp {game.level}/{MAX_GAME_LEVEL}
-          </p>
-        </div>
-        <div className="flex gap-1.5">
-          <span className="card-paper px-2.5 py-1 text-xs font-bold flex items-center gap-1 bg-[#FCE8B8]">
-            <Coins size={13} /> {game.coins.toLocaleString('vi')}
-          </span>
-          <span className="card-paper px-2.5 py-1 text-xs font-bold flex items-center gap-1 bg-[#D9F0C5]">
-            <Star size={13} /> {game.stars}
-          </span>
-          <button
-            onClick={() => setQuestsOpen(true)}
-            className="btn-sketch bg-[#FCE8B8] px-2 py-1 relative"
-            aria-label="Nhiệm vụ ngày"
-          >
-            <Trophy size={15} className="text-[#B07B3A]" />
-            {readyQuests.length > 0 && (
-              <span className="absolute -top-2 -right-2 bg-[#E86A5B] text-white text-[10px] font-bold w-5 h-5 rounded-full flex items-center justify-center border-2 border-[#4A3F35]">
-                {readyQuests.length}
-              </span>
+    <div className="px-3 pt-6 pb-4 space-y-3">
+      <header className="space-y-2 px-1">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="font-hand text-2xl font-bold text-[#4A3F35]">
+              🍜 Quán Ăn Việt Nam
+            </h1>
+            {profile.penaltyActive && (
+              <p className="text-[11px] text-[#B05B3A] font-bold">
+                ⚠️ Ví Xám vượt hạn mức hôm qua — trộm hay ghé thăm!
+              </p>
             )}
-          </button>
+          </div>
+          <div className="flex gap-1.5">
+            <span className="card-paper px-2.5 py-1 text-xs font-bold flex items-center gap-1 bg-[#FCE8B8]">
+              <Coins size={13} /> {game.coins.toLocaleString('vi')}
+            </span>
+            <span className="card-paper px-2.5 py-1 text-xs font-bold flex items-center gap-1 bg-[#D9F0C5]">
+              <Star size={13} /> {game.stars}
+            </span>
+            <button
+              onClick={() => setQuestsOpen(true)}
+              className="btn-sketch bg-[#FCE8B8] px-2 py-1 relative"
+              aria-label="Nhiệm vụ ngày"
+            >
+              <Trophy size={15} className="text-[#B07B3A]" />
+              {readyQuests.length > 0 && (
+                <span className="absolute -top-2 -right-2 bg-[#E86A5B] text-white text-[10px] font-bold w-5 h-5 rounded-full flex items-center justify-center border-2 border-[#4A3F35]">
+                  {readyQuests.length}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* 50-Level Progress Bar */}
+        <div className="card-paper px-3 py-1.5 bg-[#FFF9EC] flex items-center gap-2.5">
+          <span className="font-hand text-sm font-bold text-[#4A3F35] shrink-0 flex items-center gap-1">
+            <Sparkles size={14} className="text-[#D49B35]" /> Lv.{currentLevel}/{MAX_GAME_LEVEL}
+          </span>
+          <div className="flex-1 h-3.5 rounded-full border-2 border-[#4A3F35] bg-[#F3E7CE] overflow-hidden relative">
+            <div
+              className="h-full bg-[#A7D58A] transition-all duration-500"
+              style={{ width: `${xpPct}%` }}
+            />
+            <span className="absolute inset-0 flex items-center justify-center text-[9px] font-bold text-[#4A3F35]">
+              {currentLevel >= MAX_GAME_LEVEL
+                ? 'CẤP TỐI ĐA 50'
+                : `${game.xp || 0} / ${neededXp} XP`}
+            </span>
+          </div>
         </div>
       </header>
-
-      {/* Level 1-50 XP Bar */}
-      <div className="card-paper px-3 py-2 bg-[#FFF9EC] space-y-1">
-        <div className="flex justify-between text-[11px] font-bold text-[#4A3F35]">
-          <span>⭐ Cấp độ quán: Lv.{game.level} / 50</span>
-          <span>
-            {game.level >= MAX_GAME_LEVEL ? 'ĐẠT ĐỈNH CẤP 50!' : `${game.xp}/${neededXp} XP`}
-          </span>
-        </div>
-        <div className="h-3 rounded-full border-2 border-[#4A3F35] bg-[#F3E7CE] overflow-hidden">
-          <div
-            className="h-full bg-[#7FB069] rounded-full transition-all duration-500"
-            style={{ width: `${xpPct}%` }}
-          />
-        </div>
-      </div>
-
-      {profile.penaltyActive && (
-        <p className="text-[11px] text-[#B05B3A] font-bold bg-[#F7C4B8] border-2 border-[#4A3F35] rounded-xl px-3 py-1.5">
-          ⚠️ Đang chịu phạt vì Ví Xám hôm qua tràn 5,5kg CO2 — trộm hay lẻn vào quán!
-        </p>
-      )}
 
       {eventBanner && (
         <div className="card-paper bg-[#FFE08A] px-3 py-2 text-center animate-pop-in">
@@ -382,7 +398,7 @@ export default function GamePage() {
         onClick={() => setMenuOpen(true)}
         className="btn-sketch w-full bg-[#D9E8F5] font-hand text-lg font-bold py-2.5 flex items-center justify-center gap-2"
       >
-        <Menu size={20} /> Nâng cấp & Thực đơn (Lv.1–50)
+        <Menu size={20} /> Nâng cấp & Thực đơn quán
       </button>
 
       {flashMsg && (
@@ -467,7 +483,7 @@ export default function GamePage() {
         </div>
       )}
 
-      {/* Upgrades & Menu modal */}
+      {/* Restaurant Upgrades & Menu modal */}
       {menuOpen && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-3">
           <div className="card-paper bg-[#FFF9EC] w-full max-w-md max-h-[78vh] overflow-hidden flex flex-col animate-pop-in">
@@ -475,9 +491,9 @@ export default function GamePage() {
               <div className="flex gap-2">
                 {(
                   [
-                    { id: 'devices', label: 'Thiết bị (6)' },
-                    { id: 'dishes', label: 'Món ăn (12)' },
-                    { id: 'staff', label: 'Nhân viên (6)' },
+                    { id: 'devices', label: 'Nội thất (Lv.15)' },
+                    { id: 'dishes', label: 'Thực đơn (8 món)' },
+                    { id: 'staff', label: 'Nhân viên' },
                   ] as { id: MenuTab; label: string }[]
                 ).map((t) => (
                   <button
@@ -502,8 +518,7 @@ export default function GamePage() {
               {menuTab === 'devices' &&
                 UPGRADES.map((u) => {
                   const level = (game[u.id as 'tablesLevel'] ?? 1) as number;
-                  const maxLevel = u.costs.length + 1;
-                  const nextCost = level <= u.costs.length ? u.costs[level - 1] : null;
+                  const nextCost = getUpgradeCost(u, level);
                   return (
                     <div
                       key={u.id}
@@ -512,18 +527,18 @@ export default function GamePage() {
                       <div>
                         <p className="font-bold">
                           {u.label}{' '}
-                          <span className="text-xs bg-[#FFE08A] px-1.5 py-0.5 rounded border border-[#4A3F35]">
-                            Lv.{level}/{maxLevel}
+                          <span className="text-xs bg-[#FCE8B8] px-1.5 py-0.5 rounded border border-[#4A3F35]">
+                            Lv.{level}/{u.maxLevel}
                           </span>
                         </p>
                         <p className="text-[11px] text-[#8B7B6B] mt-0.5">{u.desc}</p>
                       </div>
                       {nextCost !== null ? (
                         <button
-                          onClick={() => buyUpgrade(u.id, maxLevel, nextCost)}
+                          onClick={() => buyUpgrade(u.id, u.maxLevel, nextCost)}
                           className="btn-sketch bg-[#A7D58A] font-hand font-bold text-sm px-3 py-1.5 shrink-0"
                         >
-                          {nextCost.toLocaleString('vi')} 🎋
+                          {nextCost} 🎋
                         </button>
                       ) : (
                         <span className="text-[11px] font-bold text-[#7FB069] shrink-0">TỐI ĐA</span>
@@ -535,7 +550,7 @@ export default function GamePage() {
               {menuTab === 'dishes' &&
                 DISHES.map((d) => {
                   const unlocked = game.unlockedDishes.includes(d.id);
-                  const lockedByLv = game.level < d.unlockLv;
+                  const levelLocked = currentLevel < d.minLevel;
                   return (
                     <div
                       key={d.id}
@@ -544,28 +559,28 @@ export default function GamePage() {
                       <div>
                         <p className="font-bold">
                           {d.label}{' '}
-                          <span className="text-xs font-normal text-[#6E5C4A]">
-                            · {d.price} Nón Lá
-                          </span>
+                          <span className="text-xs font-normal">· giá {d.price} Nón Lá</span>
                         </p>
                         <p className="text-[11px] text-[#8B7B6B]">
                           {unlocked
-                            ? 'Đã có trong thực đơn quán'
-                            : `Mở khóa từ Quán Ăn Lv.${d.unlockLv}`}
+                            ? 'Đã mở khóa — khách có thể gọi món này'
+                            : levelLocked
+                              ? `Mở khóa khi Quán đạt Lv.${d.minLevel}`
+                              : 'Sẵn sàng mở khóa cho thực đơn quán'}
                         </p>
                       </div>
                       {unlocked ? (
                         <span className="text-[11px] font-bold text-[#7FB069] shrink-0">✓ Đã mở</span>
-                      ) : lockedByLv ? (
-                        <span className="text-[11px] font-bold text-[#8B7B6B] shrink-0 flex items-center gap-1">
-                          <Lock size={12} /> Lv.{d.unlockLv}
+                      ) : levelLocked ? (
+                        <span className="text-[11px] font-bold text-[#8B7B6B] shrink-0">
+                          🔒 Lv.{d.minLevel}
                         </span>
                       ) : (
                         <button
-                          onClick={() => buyDish(d.id, d.cost, d.unlockLv)}
+                          onClick={() => buyDish(d.id, d.unlockCost, d.minLevel)}
                           className="btn-sketch bg-[#F5C97B] font-hand font-bold text-sm px-3 py-1.5 shrink-0"
                         >
-                          {d.cost.toLocaleString('vi')} 🎋
+                          {d.unlockCost} 🎋
                         </button>
                       )}
                     </div>
@@ -575,7 +590,6 @@ export default function GamePage() {
               {menuTab === 'staff' &&
                 STAFF_TYPES.map((s) => {
                   const hired = game.staff.includes(s.id);
-                  const lockedByLv = game.level < s.unlockLv;
                   return (
                     <div
                       key={s.id}
@@ -583,24 +597,16 @@ export default function GamePage() {
                     >
                       <div>
                         <p className="font-bold">🐾 {s.label}</p>
-                        <p className="text-[11px] text-[#8B7B6B]">
-                          {s.desc} {!hired && `(Yêu cầu Lv.${s.unlockLv})`}
-                        </p>
+                        <p className="text-[11px] text-[#8B7B6B]">{s.desc}</p>
                       </div>
                       {hired ? (
-                        <span className="text-[11px] font-bold text-[#7FB069] shrink-0">
-                          ✓ Đang làm
-                        </span>
-                      ) : lockedByLv ? (
-                        <span className="text-[11px] font-bold text-[#8B7B6B] shrink-0 flex items-center gap-1">
-                          <Lock size={12} /> Lv.{s.unlockLv}
-                        </span>
+                        <span className="text-[11px] font-bold text-[#7FB069] shrink-0">✓ Đang làm</span>
                       ) : (
                         <button
-                          onClick={() => hireStaff(s.id, s.cost, s.unlockLv)}
+                          onClick={() => hireStaff(s.id, s.cost)}
                           className="btn-sketch bg-[#D9E8F5] font-hand font-bold text-sm px-3 py-1.5 shrink-0"
                         >
-                          {s.cost.toLocaleString('vi')} 🎋
+                          {s.cost} 🎋
                         </button>
                       )}
                     </div>
