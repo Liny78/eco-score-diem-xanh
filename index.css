@@ -1,0 +1,65 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    font-family: 'Quicksand', 'Nunito', ui-rounded, system-ui, sans-serif;
+    background: #FBF3E2;
+    color: #4A3F35;
+  }
+}
+
+@layer utilities {
+  .font-hand {
+    font-family: 'Patrick Hand', 'Comic Sans MS', 'Quicksand', cursive;
+  }
+  .card-paper {
+    background: #FFF9EC;
+    border: 2.5px solid #4A3F35;
+    border-radius: 1.25rem;
+    box-shadow: 3px 4px 0 rgba(74, 63, 53, 0.9);
+  }
+  .btn-sketch {
+    border: 2.5px solid #4A3F35;
+    border-radius: 9999px;
+    box-shadow: 2px 3px 0 rgba(74, 63, 53, 0.9);
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+  }
+  .btn-sketch:active:not(:disabled) {
+    transform: translate(2px, 3px);
+    box-shadow: 0 0 0 rgba(74, 63, 53, 0.9);
+  }
+  .sketch-underline {
+    background-image: linear-gradient(to top, rgba(167, 213, 138, 0.7) 40%, transparent 40%);
+  }
+}
+
+/* Custom scrollbar for chat area */
+.nice-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.nice-scroll::-webkit-scrollbar-thumb {
+  background: #d9c9a8;
+  border-radius: 999px;
+}
+
+@keyframes float-wobble {
+  0%, 100% { transform: translateY(0) rotate(-1deg); }
+  50% { transform: translateY(-4px) rotate(1deg); }
+}
+.animate-wobble {
+  animation: float-wobble 3s ease-in-out infinite;
+}
+
+@keyframes pop-in {
+  0% { transform: scale(0.6); opacity: 0; }
+  80% { transform: scale(1.08); }
+  100% { transform: scale(1); opacity: 1; }
+}
+.animate-pop-in {
+  animation: pop-in 0.25s ease-out;
+}
