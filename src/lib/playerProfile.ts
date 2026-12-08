@@ -1,88 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import type { GameStateData } from '@/lib/gameTypes';
 
-export interface AvatarOption {
-  id: string;
-  emoji: string;
-  name: string;
-}
-
-export interface FrameOption {
-  id: string;
-  name: string;
-  minLevel: number;
-  ringClass: string;
-  badgeBg: string;
-}
-
-export interface TitleOption {
-  id: string;
-  name: string;
-  minPoints: number;
-  colorClass: string;
-}
-
-export const AVATARS: AvatarOption[] = [
-  { id: 'non_la', emoji: '👒', name: 'Nón Lá Vàng' },
-  { id: 'lotus', emoji: '🪷', name: 'Bông Sen Hồng' },
-  { id: 'bamboo', emoji: '🎋', name: 'Tre Xanh' },
-  { id: 'turtle', emoji: '🐢', name: 'Rùa Hồ Gươm' },
-  { id: 'crane', emoji: '🕊️', name: 'Cò Trắng' },
-  { id: 'chef', emoji: '🧑‍🍳', name: 'Đầu Bếp Phở' },
-  { id: 'sprout', emoji: '🌱', name: 'Mầm Xanh' },
-  { id: 'earth', emoji: '🌏', name: 'Trái Đất Xanh' },
-  { id: 'sun', emoji: '☀️', name: 'Năng Lượng Sạch' },
-  { id: 'dragon', emoji: '🐉', name: 'Rồng Xanh' },
-  { id: 'koi', emoji: '🎏', name: 'Cá Chép Vàng' },
-  { id: 'knight', emoji: '🛡️', name: 'Hiệp Sĩ Rơm' },
-];
-
-export const FRAMES: FrameOption[] = [
-  {
-    id: 'bamboo',
-    name: 'Khung Tre Mộc',
-    minLevel: 1,
-    ringClass: 'border-[#7FB069] bg-[#E8F5DF]',
-    badgeBg: 'bg-[#A7D58A]',
-  },
-  {
-    id: 'straw_gold',
-    name: 'Khung Nón Lá Vàng Rơm',
-    minLevel: 5,
-    ringClass: 'border-[#D49A2A] bg-[#FFF1C2] shadow-[0_0_0_3px_#F5C97B]',
-    badgeBg: 'bg-[#F5C97B]',
-  },
-  {
-    id: 'jade',
-    name: 'Khung Ngọc Lục Bảo',
-    minLevel: 15,
-    ringClass: 'border-[#2E7D5B] bg-[#C8F2DF] shadow-[0_0_0_3px_#63C79B]',
-    badgeBg: 'bg-[#63C79B]',
-  },
-  {
-    id: 'royal_lotus',
-    name: 'Khung Sen Vàng Hoàng Kim',
-    minLevel: 30,
-    ringClass: 'border-[#B86B11] bg-[#FFE49E] shadow-[0_0_0_3px_#F59E0B]',
-    badgeBg: 'bg-[#FBBF24]',
-  },
-  {
-    id: 'mythic',
-    name: 'Khung Chiến Thần Xanh',
-    minLevel: 45,
-    ringClass: 'border-[#7C2D12] bg-[#FDE68A] shadow-[0_0_0_4px_#EF4444]',
-    badgeBg: 'bg-[#F87171]',
-  },
-];
-
-export const TITLES: TitleOption[] = [
-  { id: 'rookie', name: 'Tân Binh Xanh', minPoints: 0, colorClass: 'bg-[#E5E0D5] text-[#4A3F35]' },
-  { id: 'keeper', name: 'Người Giữ Rừng', minPoints: 100, colorClass: 'bg-[#D9F0C5] text-[#2F5E24]' },
-  { id: 'ambassador', name: 'Đại Sứ Nón Lá', minPoints: 300, colorClass: 'bg-[#FCE3A6] text-[#7A4B00]' },
-  { id: 'master', name: 'Bậc Thầy Sống Xanh', minPoints: 700, colorClass: 'bg-[#BDE8DC] text-[#185948]' },
-  { id: 'legend', name: 'Chiến Thần Xanh', minPoints: 1500, colorClass: 'bg-[#F9C6BA] text-[#7F1D1D]' },
-];
-
 export interface PlayerAccount {
   uid: string;
   authUserId: string | null;
@@ -98,55 +16,125 @@ export interface PlayerAccount {
   gameCoins: number;
   gameStars: number;
   friends: string[];
+  lastSettledDay?: string;
 }
 
-const ACCOUNT_STORAGE_KEY = 'eco_player_account_v1';
-const HEALTH_STORAGE_KEY = 'eco_health_logs_v1';
+export type RelationTier = 'companion' | 'bestie' | 'love';
+
+export interface CompanionLink {
+  id: string;
+  userA: string;
+  userB: string;
+  status: 'pending' | 'active' | 'rejected';
+  streakDays: number;
+  userALastGreenDay: string | null;
+  userBLastGreenDay: string | null;
+  lastIncrementedDay: string | null;
+  relationType: RelationTier | null;
+  pendingRelation: RelationTier | null;
+  relationRequester: string | null;
+  partnerProfile?: PlayerAccount;
+}
+
+export const RELATION_TIERS: {
+  id: RelationTier;
+  label: string;
+  badge: string;
+  emoji: string;
+  minStreak: number;
+  color: string;
+}[] = [
+  {
+    id: 'companion',
+    label: 'Set Bạn Đồng Hành',
+    badge: 'Bạn Đồng Hành',
+    emoji: '🌱',
+    minStreak: 1,
+    color: 'bg-[#D9F0C5]',
+  },
+  {
+    id: 'bestie',
+    label: 'Set Bạn Thân',
+    badge: 'Bạn Thân Xanh',
+    emoji: '🤝',
+    minStreak: 3,
+    color: 'bg-[#D9E8F5]',
+  },
+  {
+    id: 'love',
+    label: 'Set Love',
+    badge: 'Tri Kỷ Love',
+    emoji: '❤️',
+    minStreak: 7,
+    color: 'bg-[#FAD2D8]',
+  },
+];
+
+export const AVATAR_OPTIONS = [
+  { id: 'non_la', label: 'Nón Lá', emoji: '🎋' },
+  { id: 'cat', label: 'Mèo Mướp', emoji: '🐱' },
+  { id: 'dog', label: 'Chó Vàng', emoji: '🐶' },
+  { id: 'rabbit', label: 'Thỏ Ngọc', emoji: '🐰' },
+  { id: 'sparrow', label: 'Chim Sẻ', emoji: '🐦' },
+  { id: 'hedgehog', label: 'Nhím Nhỏ', emoji: '🦔' },
+  { id: 'lotus', label: 'Hoa Sen', emoji: '🪷' },
+  { id: 'sprout', label: 'Mầm Xanh', emoji: '🌱' },
+  { id: 'earth', label: 'Trái Đất', emoji: '🌍' },
+  { id: 'chef', label: 'Đầu Bếp', emoji: '👨‍🍳' },
+];
+
+export const FRAME_OPTIONS = [
+  { id: 'bamboo', label: 'Khung Tre Mộc', ring: 'border-[#7FB069] bg-[#D9F0C5]', unlockDesc: 'Mặc định', unlocked: () => true },
+  { id: 'gold', label: 'Khung Nắng Vàng', ring: 'border-[#D49B35] bg-[#FFE08A]', unlockDesc: 'Đạt 50 Điểm Xanh', unlocked: (p: PlayerAccount) => p.greenPoints >= 50 },
+  { id: 'lotus', label: 'Khung Sen Hồng', ring: 'border-[#D96B8A] bg-[#FAD2D8]', unlockDesc: 'Chuỗi 3 ngày xanh', unlocked: (p: PlayerAccount) => p.greenDays >= 3 },
+  { id: 'jade', label: 'Khung Ngọc Bích', ring: 'border-[#2E8B75] bg-[#BCEAD5]', unlockDesc: 'Quán Ăn Lv.10', unlocked: (p: PlayerAccount) => p.gameLevel >= 10 },
+  { id: 'dragon', label: 'Khung Rồng Vàng', ring: 'border-[#B84A39] bg-[#F7C4B8]', unlockDesc: 'Quán Ăn Lv.25', unlocked: (p: PlayerAccount) => p.gameLevel >= 25 },
+];
+
+export const TITLE_OPTIONS = [
+  { id: 'rookie', label: 'Tân Binh Sống Xanh', color: 'bg-[#E4D9C3]', unlockDesc: 'Mặc định', unlocked: () => true },
+  { id: 'cyclist', label: 'Hiệp Sĩ Xe Đạp', color: 'bg-[#D9F0C5]', unlockDesc: 'Đạt 30 Điểm Xanh', unlocked: (p: PlayerAccount) => p.greenPoints >= 30 },
+  { id: 'keeper', label: 'Người Giữ Nhịp Xanh', color: 'bg-[#D9E8F5]', unlockDesc: 'Chuỗi 5 ngày xanh', unlocked: (p: PlayerAccount) => p.greenDays >= 5 },
+  { id: 'master_chef', label: 'Chủ Quán Tài Ba', color: 'bg-[#FFE08A]', unlockDesc: 'Quán Ăn Lv.15', unlocked: (p: PlayerAccount) => p.gameLevel >= 15 },
+  { id: 'ambassador', label: 'Đại Sứ Trái Đất', color: 'bg-[#BCEAD5]', unlockDesc: 'Đạt 200 Điểm Xanh', unlocked: (p: PlayerAccount) => p.greenPoints >= 200 },
+  { id: 'legend', label: 'Huyền Thoại 50 Sao', color: 'bg-[#FAD2D8]', unlockDesc: 'Quán Ăn Lv.40', unlocked: (p: PlayerAccount) => p.gameLevel >= 40 },
+];
+
+const LOCAL_KEY = 'eco_player_account_v1';
 
 function generateUid(): string {
-  const first = Math.floor(1 + Math.random() * 8);
-  const rest = Math.floor(1000000 + Math.random() * 9000000);
-  return `${first}${rest}`;
+  return String(Math.floor(10000000 + Math.random() * 90000000));
 }
 
-export function getLocalAccount(): PlayerAccount {
+export function maskEmail(email: string): string {
+  const [name, domain] = email.split('@');
+  if (!domain) return email;
+  const head = name.slice(0, 2);
+  return `${head}***@${domain}`;
+}
+
+export function loadLocalAccount(): PlayerAccount {
   try {
-    const raw = localStorage.getItem(ACCOUNT_STORAGE_KEY);
+    const raw = localStorage.getItem(LOCAL_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<PlayerAccount>;
-      if (parsed.uid) {
-        return {
-          uid: parsed.uid,
-          authUserId: parsed.authUserId ?? null,
-          emailMasked: parsed.emailMasked ?? null,
-          nickname: parsed.nickname || `Sống Xanh #${parsed.uid.slice(-4)}`,
-          avatarId: parsed.avatarId || 'non_la',
-          frameId: parsed.frameId || 'bamboo',
-          titleId: parsed.titleId || 'rookie',
-          bio: parsed.bio || 'Sống xanh mỗi ngày cùng Eco Score!',
-          greenPoints: parsed.greenPoints ?? 0,
-          greenDays: parsed.greenDays ?? 0,
-          gameLevel: parsed.gameLevel ?? 1,
-          gameCoins: parsed.gameCoins ?? 20,
-          gameStars: parsed.gameStars ?? 0,
-          friends: Array.isArray(parsed.friends) ? parsed.friends : [],
-        };
+      const parsed = JSON.parse(raw) as PlayerAccount;
+      if (parsed.uid && parsed.uid.length === 8) {
+        return parsed;
       }
     }
   } catch {
-    // ignore storage errors
+    // ignore
   }
-
   const uid = generateUid();
   const fresh: PlayerAccount = {
     uid,
     authUserId: null,
     emailMasked: null,
-    nickname: `Nón Lá #${uid.slice(-4)}`,
+    nickname: `Công Dân Xanh #${uid.slice(-4)}`,
     avatarId: 'non_la',
     frameId: 'bamboo',
     titleId: 'rookie',
-    bio: 'Sống xanh mỗi ngày cùng Eco Score!',
+    bio: 'Sống xanh mỗi ngày, giữ Trái Đất luôn tươi mát 🌱',
     greenPoints: 0,
     greenDays: 0,
     gameLevel: 1,
@@ -158,134 +146,212 @@ export function getLocalAccount(): PlayerAccount {
   return fresh;
 }
 
-export function saveLocalAccount(acc: PlayerAccount): void {
+export function saveLocalAccount(account: PlayerAccount): void {
   try {
-    localStorage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(acc));
+    localStorage.setItem(LOCAL_KEY, JSON.stringify(account));
   } catch {
     // ignore
   }
 }
 
-export function computeGameLevel(game: GameStateData): number {
-  const upgradeSum =
-    (game.tablesLevel || 1) +
-    (game.counterLevel || 1) +
-    (game.kitchenLevel || 1);
-  const dishesBonus = Math.max(0, (game.unlockedDishes?.length || 1) - 1) * 2;
-  const staffBonus = (game.staff?.length || 0) * 2;
-  const starBonus = Math.floor((game.stars || 0) / 5);
-  return Math.min(50, Math.max(1, upgradeSum - 2 + dishesBonus + staffBonus + starBonus));
+function rowToAccount(row: Record<string, unknown>): PlayerAccount {
+  return {
+    uid: String(row.uid ?? ''),
+    authUserId: (row.auth_user_id as string | null) ?? null,
+    emailMasked: (row.email_masked as string | null) ?? null,
+    nickname: String(row.nickname ?? 'Công Dân Xanh'),
+    avatarId: String(row.avatar_id ?? 'non_la'),
+    frameId: String(row.frame_id ?? 'bamboo'),
+    titleId: String(row.title_id ?? 'rookie'),
+    bio: String(row.bio ?? ''),
+    greenPoints: Number(row.green_points ?? 0),
+    greenDays: Number(row.green_days ?? 0),
+    gameLevel: Number(row.game_level ?? 1),
+    gameCoins: Number(row.game_coins ?? 20),
+    gameStars: Number(row.game_stars ?? 0),
+    friends: Array.isArray(row.friends) ? (row.friends as string[]) : [],
+    lastSettledDay: (row.last_settled_day as string | undefined) ?? undefined,
+  };
 }
 
 export async function syncAccountToCloud(
-  acc: PlayerAccount,
+  account: PlayerAccount,
   gameData?: GameStateData,
 ): Promise<void> {
-  saveLocalAccount(acc);
+  saveLocalAccount(account);
   try {
-    await supabase.from('player_profiles').upsert(
-      {
-        uid: acc.uid,
-        auth_user_id: acc.authUserId,
-        email_masked: acc.emailMasked,
-        nickname: acc.nickname,
-        avatar_id: acc.avatarId,
-        frame_id: acc.frameId,
-        title_id: acc.titleId,
-        bio: acc.bio,
-        green_points: acc.greenPoints,
-        green_days: acc.greenDays,
-        game_level: acc.gameLevel,
-        game_coins: acc.gameCoins,
-        game_stars: acc.gameStars,
-        ...(gameData ? { game_data: gameData } : {}),
-        friends: acc.friends,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'uid' },
-    );
+    const payload: Record<string, unknown> = {
+      uid: account.uid,
+      auth_user_id: account.authUserId,
+      email_masked: account.emailMasked,
+      nickname: account.nickname,
+      avatar_id: account.avatarId,
+      frame_id: account.frameId,
+      title_id: account.titleId,
+      bio: account.bio,
+      green_points: account.greenPoints,
+      green_days: account.greenDays,
+      game_level: account.gameLevel,
+      game_coins: account.gameCoins,
+      game_stars: account.gameStars,
+      friends: account.friends,
+      last_settled_day: account.lastSettledDay ?? null,
+      updated_at: new Date().toISOString(),
+    };
+    if (gameData) payload.game_data = gameData;
+    await supabase.from('player_profiles').upsert(payload, { onConflict: 'uid' });
   } catch {
     // offline safe
   }
 }
 
-function maskEmail(email: string): string {
-  const [name, domain] = email.split('@');
-  if (!name || !domain) return email;
-  const visible = name.slice(0, 3);
-  return `${visible}***@${domain}`;
+export async function addGreenPoints(delta: number): Promise<PlayerAccount> {
+  const cur = loadLocalAccount();
+  const next: PlayerAccount = {
+    ...cur,
+    greenPoints: Math.max(0, cur.greenPoints + delta),
+  };
+  await syncAccountToCloud(next);
+  return next;
 }
 
-export async function linkGoogleWithSupabase(): Promise<{ ok: boolean; message?: string }> {
+export async function fetchPlayerByUid(uid: string): Promise<PlayerAccount | null> {
   try {
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: window.location.origin,
-      },
-    });
-    if (error) {
-      return { ok: false, message: error.message };
-    }
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, message: String((err as Error)?.message ?? 'Không thể kết nối Google') };
-  }
-}
-
-export async function restoreOrBindGoogleSession(
-  current: PlayerAccount,
-): Promise<{ account: PlayerAccount; restoredGame?: GameStateData }> {
-  try {
-    const { data } = await supabase.auth.getUser();
-    const user = data?.user;
-    if (!user) return { account: current };
-
-    // Kiểm tra xem tài khoản Google này đã từng lưu hồ sơ trên cloud chưa
-    const { data: existing } = await supabase
+    const { data } = await supabase
       .from('player_profiles')
       .select('*')
-      .eq('auth_user_id', user.id)
+      .eq('uid', uid.trim())
       .maybeSingle();
-
-    if (existing) {
-      const merged: PlayerAccount = {
-        uid: existing.uid,
-        authUserId: user.id,
-        emailMasked: user.email ? maskEmail(user.email) : existing.email_masked,
-        nickname: existing.nickname,
-        avatarId: existing.avatar_id || 'non_la',
-        frameId: existing.frame_id || 'bamboo',
-        titleId: existing.title_id || 'rookie',
-        bio: existing.bio || current.bio,
-        greenPoints: Math.max(current.greenPoints, existing.green_points ?? 0),
-        greenDays: Math.max(current.greenDays, existing.green_days ?? 0),
-        gameLevel: Math.max(current.gameLevel, existing.game_level ?? 1),
-        gameCoins: Math.max(current.gameCoins, existing.game_coins ?? 20),
-        gameStars: Math.max(current.gameStars, existing.game_stars ?? 0),
-        friends: Array.from(new Set([...(existing.friends ?? []), ...current.friends])),
-      };
-      saveLocalAccount(merged);
-      return {
-        account: merged,
-        restoredGame: existing.game_data as GameStateData | undefined,
-      };
-    }
-
-    // Chưa có -> gắn tài khoản Google vào UID hiện tại
-    const bound: PlayerAccount = {
-      ...current,
-      authUserId: user.id,
-      emailMasked: user.email ? maskEmail(user.email) : 'Đã liên kết Google',
-    };
-    await syncAccountToCloud(bound);
-    return { account: bound };
+    return data ? rowToAccount(data) : null;
   } catch {
-    return { account: current };
+    return null;
   }
 }
 
-export async function unlinkGoogleSession(current: PlayerAccount): Promise<PlayerAccount> {
+export async function fetchLeaderboard(
+  sortBy: 'green_points' | 'green_days' | 'game_level' = 'green_points',
+): Promise<PlayerAccount[]> {
+  try {
+    const { data } = await supabase
+      .from('player_profiles')
+      .select('*')
+      .order(sortBy, { ascending: false })
+      .limit(50);
+    return (data ?? []).map((r) => rowToAccount(r));
+  } catch {
+    return [loadLocalAccount()];
+  }
+}
+
+// ---------- Email Account Linking & Recovery ----------
+export async function connectEmailAccount(
+  email: string,
+  password: string,
+  current: PlayerAccount,
+): Promise<{
+  ok: boolean;
+  message: string;
+  account?: PlayerAccount;
+  restoredGame?: GameStateData;
+}> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    return { ok: false, message: 'Vui lòng nhập địa chỉ email hợp lệ!' };
+  }
+  if (password.length < 6) {
+    return { ok: false, message: 'Mật khẩu cần tối thiểu 6 ký tự nhé!' };
+  }
+
+  try {
+    const signInRes = await supabase.auth.signInWithPassword({
+      email: cleanEmail,
+      password,
+    });
+
+    if (signInRes.data?.user) {
+      const user = signInRes.data.user;
+      const { data: existing } = await supabase
+        .from('player_profiles')
+        .select('*')
+        .eq('auth_user_id', user.id)
+        .maybeSingle();
+
+      if (existing) {
+        const base = rowToAccount(existing);
+        const merged: PlayerAccount = {
+          ...base,
+          authUserId: user.id,
+          emailMasked: maskEmail(cleanEmail),
+          greenPoints: Math.max(current.greenPoints, base.greenPoints),
+          greenDays: Math.max(current.greenDays, base.greenDays),
+          gameLevel: Math.max(current.gameLevel, base.gameLevel),
+          gameCoins: Math.max(current.gameCoins, base.gameCoins),
+          gameStars: Math.max(current.gameStars, base.gameStars),
+          friends: Array.from(new Set([...base.friends, ...current.friends])),
+        };
+        saveLocalAccount(merged);
+        return {
+          ok: true,
+          message: `Đã khôi phục hồ sơ ${merged.nickname} (UID: ${merged.uid})!`,
+          account: merged,
+          restoredGame: existing.game_data as GameStateData | undefined,
+        };
+      }
+
+      const bound: PlayerAccount = {
+        ...current,
+        authUserId: user.id,
+        emailMasked: maskEmail(cleanEmail),
+      };
+      await syncAccountToCloud(bound);
+      return {
+        ok: true,
+        message: 'Đã liên kết Email thành công!',
+        account: bound,
+      };
+    }
+
+    const signUpRes = await supabase.auth.signUp({
+      email: cleanEmail,
+      password,
+    });
+
+    if (signUpRes.error) {
+      const rawMsg = signUpRes.error.message.toLowerCase();
+      if (rawMsg.includes('already registered')) {
+        return {
+          ok: false,
+          message: 'Email này đã gắn với tài khoản khác (hoặc sai mật khẩu cũ)!',
+        };
+      }
+      return { ok: false, message: signUpRes.error.message };
+    }
+
+    const newUser = signUpRes.data?.user;
+    if (!newUser) {
+      return { ok: false, message: 'Không thể tạo liên kết Email, thử lại sau!' };
+    }
+
+    const bound: PlayerAccount = {
+      ...current,
+      authUserId: newUser.id,
+      emailMasked: maskEmail(cleanEmail),
+    };
+    await syncAccountToCloud(bound);
+    return {
+      ok: true,
+      message: `Đã gắn Email vào UID ${bound.uid} thành công!`,
+      account: bound,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: String((err as Error)?.message ?? 'Lỗi kết nối máy chủ'),
+    };
+  }
+}
+
+export async function disconnectEmailAccount(current: PlayerAccount): Promise<PlayerAccount> {
   try {
     await supabase.auth.signOut();
   } catch {
@@ -300,226 +366,205 @@ export async function unlinkGoogleSession(current: PlayerAccount): Promise<Playe
   return updated;
 }
 
-const SAMPLE_PLAYERS: PlayerAccount[] = [
-  {
-    uid: '88661204',
-    authUserId: 'sample-1',
-    emailMasked: 'lin***@gmail.com',
-    nickname: 'Linh Nón Lá',
-    avatarId: 'non_la',
-    frameId: 'royal_lotus',
-    titleId: 'legend',
-    bio: 'Đạp xe đi học mỗi ngày, giữ phố phường xanh mát!',
-    greenPoints: 1680,
-    greenDays: 42,
-    gameLevel: 34,
-    gameCoins: 420,
-    gameStars: 95,
-    friends: [],
-  },
-  {
-    uid: '66294810',
-    authUserId: 'sample-2',
-    emailMasked: 'min***@gmail.com',
-    nickname: 'Minh Tre Xanh',
-    avatarId: 'bamboo',
-    frameId: 'jade',
-    titleId: 'master',
-    bio: 'Ăn chay 3 bữa/tuần, tiết kiệm điện giờ cao điểm.',
-    greenPoints: 940,
-    greenDays: 28,
-    gameLevel: 21,
-    gameCoins: 260,
-    gameStars: 58,
-    friends: [],
-  },
-  {
-    uid: '51903472',
-    authUserId: 'sample-3',
-    emailMasked: 'tha***@gmail.com',
-    nickname: 'Thảo Hồ Sen',
-    avatarId: 'lotus',
-    frameId: 'straw_gold',
-    titleId: 'ambassador',
-    bio: 'Mỗi bước đi bộ là một mầm xanh.',
-    greenPoints: 450,
-    greenDays: 15,
-    gameLevel: 12,
-    gameCoins: 145,
-    gameStars: 30,
-    friends: [],
-  },
-  {
-    uid: '30948115',
-    authUserId: 'sample-4',
-    emailMasked: null,
-    nickname: 'Khoa Đầu Bếp',
-    avatarId: 'chef',
-    frameId: 'bamboo',
-    titleId: 'keeper',
-    bio: 'Cày quán phở xanh lên cấp 50!',
-    greenPoints: 190,
-    greenDays: 7,
-    gameLevel: 6,
-    gameCoins: 85,
-    gameStars: 14,
-    friends: [],
-  },
-];
-
-export async function fetchLeaderboard(current: PlayerAccount): Promise<PlayerAccount[]> {
-  try {
-    const { data, error } = await supabase
-      .from('player_profiles')
-      .select('*')
-      .order('green_points', { ascending: false })
-      .limit(50);
-
-    if (error || !data || data.length === 0) {
-      const merged = [current, ...SAMPLE_PLAYERS.filter((p) => p.uid !== current.uid)];
-      return merged.sort((a, b) => b.greenPoints - a.greenPoints);
-    }
-
-    const mapped: PlayerAccount[] = data.map((row) => ({
-      uid: row.uid,
-      authUserId: row.auth_user_id ?? null,
-      emailMasked: row.email_masked ?? null,
-      nickname: row.nickname,
-      avatarId: row.avatar_id || 'non_la',
-      frameId: row.frame_id || 'bamboo',
-      titleId: row.title_id || 'rookie',
-      bio: row.bio || '',
-      greenPoints: row.green_points ?? 0,
-      greenDays: row.green_days ?? 0,
-      gameLevel: row.game_level ?? 1,
-      gameCoins: row.game_coins ?? 0,
-      gameStars: row.game_stars ?? 0,
-      friends: row.friends ?? [],
-    }));
-
-    if (!mapped.some((p) => p.uid === current.uid)) {
-      mapped.push(current);
-    }
-    return mapped.sort((a, b) => b.greenPoints - a.greenPoints);
-  } catch {
-    const merged = [current, ...SAMPLE_PLAYERS.filter((p) => p.uid !== current.uid)];
-    return merged.sort((a, b) => b.greenPoints - a.greenPoints);
-  }
-}
-
-export async function searchPlayers(query: string): Promise<PlayerAccount[]> {
-  const q = query.trim().toLowerCase();
-  if (!q) return [];
+// ---------- Companion Streaks & 2-Way Relationship System ----------
+export async function fetchCompanionLinks(myUid: string): Promise<CompanionLink[]> {
   try {
     const { data } = await supabase
+      .from('companion_links')
+      .select('*')
+      .or(`user_a.eq.${myUid},user_b.eq.${myUid}`)
+      .neq('status', 'rejected')
+      .order('updated_at', { ascending: false });
+
+    if (!data || data.length === 0) return [];
+
+    const partnerUids = Array.from(
+      new Set(data.map((r) => (r.user_a === myUid ? r.user_b : r.user_a))),
+    );
+    const { data: profiles } = await supabase
       .from('player_profiles')
       .select('*')
-      .or(`uid.ilike.%${q}%,nickname.ilike.%${q}%`)
-      .limit(10);
+      .in('uid', partnerUids);
 
-    if (data && data.length > 0) {
-      return data.map((row) => ({
-        uid: row.uid,
-        authUserId: row.auth_user_id ?? null,
-        emailMasked: row.email_masked ?? null,
-        nickname: row.nickname,
-        avatarId: row.avatar_id || 'non_la',
-        frameId: row.frame_id || 'bamboo',
-        titleId: row.title_id || 'rookie',
-        bio: row.bio || '',
-        greenPoints: row.green_points ?? 0,
-        greenDays: row.green_days ?? 0,
-        gameLevel: row.game_level ?? 1,
-        gameCoins: row.game_coins ?? 0,
-        gameStars: row.game_stars ?? 0,
-        friends: row.friends ?? [],
-      }));
+    const profileMap = new Map<string, PlayerAccount>();
+    for (const p of profiles ?? []) {
+      const acc = rowToAccount(p);
+      profileMap.set(acc.uid, acc);
     }
-  } catch {
-    // fallback sample
-  }
-  return SAMPLE_PLAYERS.filter(
-    (p) => p.uid.includes(q) || p.nickname.toLowerCase().includes(q),
-  );
-}
 
-// ---------- Nhật ký sức khỏe lưu riêng tư trên thiết bị + đồng bộ từ Ví Xanh ----------
-export interface LocalHealthLog {
-  id: string;
-  activity: string;
-  hours: number;
-  weightKg: number | null;
-  calories: number;
-  steps: number;
-  heartRate: number | null;
-  systolic: number | null;
-  diastolic: number | null;
-  syncedFromWallet?: boolean;
-  createdAt: string;
-}
-
-export function getHealthLogs(): LocalHealthLog[] {
-  try {
-    const raw = localStorage.getItem(HEALTH_STORAGE_KEY);
-    if (!raw) return [];
-    return JSON.parse(raw) as LocalHealthLog[];
+    return data.map((r) => {
+      const partnerUid = r.user_a === myUid ? r.user_b : r.user_a;
+      return {
+        id: String(r.id),
+        userA: String(r.user_a),
+        userB: String(r.user_b),
+        status: r.status as 'pending' | 'active' | 'rejected',
+        streakDays: Number(r.streak_days ?? 0),
+        userALastGreenDay: (r.user_a_last_green_day as string | null) ?? null,
+        userBLastGreenDay: (r.user_b_last_green_day as string | null) ?? null,
+        lastIncrementedDay: (r.last_incremented_day as string | null) ?? null,
+        relationType: (r.relation_type as RelationTier | null) ?? null,
+        pendingRelation: (r.pending_relation as RelationTier | null) ?? null,
+        relationRequester: (r.relation_requester as string | null) ?? null,
+        partnerProfile: profileMap.get(partnerUid),
+      };
+    });
   } catch {
     return [];
   }
 }
 
-export function addHealthLog(entry: Omit<LocalHealthLog, 'id' | 'createdAt'>): LocalHealthLog[] {
-  const logs = getHealthLogs();
-  const next: LocalHealthLog[] = [
-    {
-      ...entry,
-      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-      createdAt: new Date().toISOString(),
-    },
-    ...logs,
-  ].slice(0, 100);
-  try {
-    localStorage.setItem(HEALTH_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // ignore
+export async function sendCompanionInvite(
+  myUid: string,
+  targetUid: string,
+): Promise<{ ok: boolean; message: string }> {
+  const clean = targetUid.trim();
+  if (!/^\d{8}$/.test(clean)) {
+    return { ok: false, message: 'UID cần đủ 8 chữ số nhé!' };
   }
-  return next;
-}
-
-export function removeHealthLog(id: string): LocalHealthLog[] {
-  const next = getHealthLogs().filter((l) => l.id !== id);
-  try {
-    localStorage.setItem(HEALTH_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // ignore
+  if (clean === myUid) {
+    return { ok: false, message: 'Bạn không thể tự gửi lời mời cho chính mình!' };
   }
-  return next;
-}
 
-export function syncGreenTravelToHealth(modeLabel: string, km: number): { steps: number; calories: number } | null {
-  if (km <= 0) return null;
-  const lower = modeLabel.toLowerCase();
-  const isWalk = lower.includes('đi bộ');
-  const isBike = lower.includes('xe đạp');
-  if (!isWalk && !isBike) return null;
+  const target = await fetchPlayerByUid(clean);
+  if (!target) {
+    return { ok: false, message: 'Không tìm thấy người chơi có UID này!' };
+  }
 
-  // Đi bộ ~ 1.400 bước/km, tốc độ 5 km/h (MET 3.8); Đạp xe ~ 600 bước quy đổi/km, tốc độ 15 km/h (MET 6.5)
-  const steps = Math.round(km * (isWalk ? 1400 : 600));
-  const hours = km / (isWalk ? 5 : 15);
-  const met = isWalk ? 3.8 : 6.5;
-  const calories = Math.round(met * 55 * hours);
+  const { data: existing } = await supabase
+    .from('companion_links')
+    .select('*')
+    .or(
+      `and(user_a.eq.${myUid},user_b.eq.${clean}),and(user_a.eq.${clean},user_b.eq.${myUid})`,
+    )
+    .neq('status', 'rejected')
+    .maybeSingle();
 
-  addHealthLog({
-    activity: `${modeLabel} (${km} km)`,
-    hours: Number(hours.toFixed(2)),
-    weightKg: 55,
-    calories,
-    steps,
-    heartRate: null,
-    systolic: null,
-    diastolic: null,
-    syncedFromWallet: true,
+  if (existing) {
+    if (existing.status === 'active') {
+      return { ok: false, message: `Bạn và ${target.nickname} đang giữ chuỗi cùng nhau rồi!` };
+    }
+    return { ok: false, message: 'Đã có lời mời đang chờ xác nhận giữa hai bạn!' };
+  }
+
+  const { error } = await supabase.from('companion_links').insert({
+    user_a: myUid,
+    user_b: clean,
+    status: 'pending',
+    streak_days: 0,
   });
 
-  return { steps, calories };
+  if (error) {
+    return { ok: false, message: 'Không gửi được lời mời, thử lại sau nhé!' };
+  }
+  return {
+    ok: true,
+    message: `Đã gửi lời mời lập chuỗi tới ${target.nickname}! Chờ người ấy xác nhận nhé.`,
+  };
+}
+
+export async function respondCompanionInvite(
+  linkId: string,
+  accept: boolean,
+  myAccount: PlayerAccount,
+  partnerUid: string,
+): Promise<void> {
+  await supabase
+    .from('companion_links')
+    .update({
+      status: accept ? 'active' : 'rejected',
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', linkId);
+
+  if (accept && !myAccount.friends.includes(partnerUid)) {
+    const nextAcc: PlayerAccount = {
+      ...myAccount,
+      friends: [...myAccount.friends, partnerUid],
+    };
+    await syncAccountToCloud(nextAcc);
+  }
+}
+
+export async function requestRelationTier(
+  linkId: string,
+  myUid: string,
+  tier: RelationTier,
+): Promise<{ ok: boolean; message: string }> {
+  const { error } = await supabase
+    .from('companion_links')
+    .update({
+      pending_relation: tier,
+      relation_requester: myUid,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', linkId);
+
+  if (error) return { ok: false, message: 'Lỗi gửi yêu cầu Set Quan Hệ!' };
+  const label = RELATION_TIERS.find((t) => t.id === tier)?.label ?? 'Quan hệ';
+  return { ok: true, message: `Đã gửi yêu cầu ${label}! Chờ đối phương bấm Đồng ý.` };
+}
+
+export async function respondRelationTier(
+  link: CompanionLink,
+  accept: boolean,
+): Promise<void> {
+  await supabase
+    .from('companion_links')
+    .update({
+      relation_type: accept ? link.pendingRelation : link.relationType,
+      pending_relation: null,
+      relation_requester: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', link.id);
+}
+
+/** Called automatically at 00:00 settlement when user achieved green day */
+export async function recordGreenDayForCompanions(
+  myUid: string,
+  settledDay: string,
+  achievedGreen: boolean,
+): Promise<void> {
+  try {
+    const { data: links } = await supabase
+      .from('companion_links')
+      .select('*')
+      .or(`user_a.eq.${myUid},user_b.eq.${myUid}`)
+      .eq('status', 'active');
+
+    for (const row of links ?? []) {
+      const isA = row.user_a === myUid;
+      if (!achievedGreen) {
+        await supabase
+          .from('companion_links')
+          .update({
+            streak_days: 0,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', row.id);
+        continue;
+      }
+
+      const nextALast = isA ? settledDay : row.user_a_last_green_day;
+      const nextBLast = !isA ? settledDay : row.user_b_last_green_day;
+      const bothGreenSameDay =
+        nextALast === settledDay &&
+        nextBLast === settledDay &&
+        row.last_incremented_day !== settledDay;
+
+      await supabase
+        .from('companion_links')
+        .update({
+          user_a_last_green_day: nextALast,
+          user_b_last_green_day: nextBLast,
+          streak_days: bothGreenSameDay ? Number(row.streak_days ?? 0) + 1 : Number(row.streak_days ?? 0),
+          last_incremented_day: bothGreenSameDay ? settledDay : row.last_incremented_day,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', row.id);
+    }
+  } catch {
+    // offline safe
+  }
 }
