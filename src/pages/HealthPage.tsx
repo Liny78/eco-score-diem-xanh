@@ -1,21 +1,12 @@
-import { useState } from 'react';
-import { Footprints, HeartPulse, Gauge, Activity, Trash2 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { useState, useEffect } from 'react';
+import { Footprints, HeartPulse, Gauge, Activity, Trash2, Link2 } from 'lucide-react';
 import { MET_ACTIVITIES } from '@/data/constants';
-import { useEffect } from 'react';
-
-interface HealthLog {
-  id: string;
-  activity: string;
-  hours: number;
-  weight_kg: number | null;
-  calories: number;
-  steps: number;
-  heart_rate: number | null;
-  systolic: number | null;
-  diastolic: number | null;
-  created_at: string;
-}
+import {
+  getHealthLogs,
+  addHealthLog,
+  removeHealthLog,
+  type LocalHealthLog,
+} from '@/lib/playerProfile';
 
 export default function HealthPage() {
   const [weight, setWeight] = useState('55');
@@ -25,25 +16,16 @@ export default function HealthPage() {
   const [heartRate, setHeartRate] = useState('');
   const [systolic, setSystolic] = useState('');
   const [diastolic, setDiastolic] = useState('');
-  const [logs, setLogs] = useState<HealthLog[]>([]);
+  const [logs, setLogs] = useState<LocalHealthLog[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
   const flash = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 2000);
-  };
-
-  const loadLogs = async () => {
-    const { data, error } = await supabase
-      .from('health_logs')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(30);
-    if (!error && data) setLogs(data);
+    setTimeout(() => setToast(null), 2200);
   };
 
   useEffect(() => {
-    loadLogs();
+    setLogs(getHealthLogs());
   }, []);
 
   const calcCalories = () => {
@@ -53,45 +35,50 @@ export default function HealthPage() {
     return met * w * h;
   };
 
-  const addActivity = async () => {
+  const handleAddActivity = () => {
     const calories = calcCalories();
     const act = MET_ACTIVITIES.find((a) => a.id === activityId)!;
     if (calories <= 0) {
       flash('Hãy nhập cân nặng và thời gian hợp lệ nhé!');
       return;
     }
-    await supabase.from('health_logs').insert({
+    const next = addHealthLog({
       activity: act.label,
       hours: parseFloat(hours),
-      weight_kg: parseFloat(weight),
+      weightKg: parseFloat(weight),
       calories,
       steps: 0,
+      heartRate: null,
+      systolic: null,
+      diastolic: null,
     });
-    await loadLogs();
+    setLogs(next);
     flash(`${act.emoji} ${act.label}: tiêu hao ~${calories.toFixed(0)} kcal`);
   };
 
-  const saveSteps = async () => {
+  const handleSaveSteps = () => {
     if (steps <= 0) {
       flash('Chưa có bước chân nào để lưu!');
       return;
     }
-    // rough: steps -> km (0.7m/step) -> walking MET
     const km = (steps * 0.7) / 1000;
-    const calories = 3.5 * (parseFloat(weight) || 55) * ((km / 5) || 0);
-    await supabase.from('health_logs').insert({
+    const calories = 3.5 * (parseFloat(weight) || 55) * (km / 5 || 0);
+    const next = addHealthLog({
       activity: 'Bộ đếm bước chân',
       hours: km / 5,
-      weight_kg: parseFloat(weight),
+      weightKg: parseFloat(weight),
       calories,
       steps,
+      heartRate: null,
+      systolic: null,
+      diastolic: null,
     });
-    await loadLogs();
+    setLogs(next);
     setSteps(0);
-    flash(`👣 Đã lưu ${steps} bước (~${km.toFixed(2)}km, ${calories.toFixed(0)} kcal)`);
+    flash(`👣 Đã lưu ${steps.toLocaleString('vi')} bước (~${km.toFixed(2)}km, ${calories.toFixed(0)} kcal)`);
   };
 
-  const saveVitals = async () => {
+  const handleSaveVitals = () => {
     const hr = parseInt(heartRate);
     const sys = parseInt(systolic);
     const dia = parseInt(diastolic);
@@ -99,21 +86,21 @@ export default function HealthPage() {
       flash('Nhập nhịp tim hoặc huyết áp để lưu nha!');
       return;
     }
-    await supabase.from('health_logs').insert({
+    const next = addHealthLog({
       activity: 'Nhịp tim & huyết áp',
       hours: 0,
-      weight_kg: parseFloat(weight),
+      weightKg: parseFloat(weight),
       calories: 0,
       steps: 0,
-      heart_rate: hr || null,
+      heartRate: hr || null,
       systolic: sys || null,
       diastolic: dia || null,
     });
-    await loadLogs();
+    setLogs(next);
     setHeartRate('');
     setSystolic('');
     setDiastolic('');
-    flash('❤️ Đã lưu chỉ số sức khỏe');
+    flash('❤️ Đã lưu chỉ số sức khỏe cá nhân');
   };
 
   const totalCalories = logs.reduce((s, l) => s + (l.calories || 0), 0);
@@ -126,11 +113,10 @@ export default function HealthPage() {
           💚 Sức khỏe vi hành vi
         </h1>
         <p className="text-sm text-[#8B7B6B] mt-1">
-          Di chuyển xanh cũng là tập thể dục!
+          Tự động đồng bộ bước chân khi bạn đi bộ / đạp xe ở Ví Xanh!
         </p>
       </header>
 
-      {/* Summary */}
       <section className="grid grid-cols-2 gap-3">
         <div className="card-paper p-3 text-center">
           <Activity size={20} className="mx-auto text-[#7FB069]" />
@@ -144,7 +130,6 @@ export default function HealthPage() {
         </div>
       </section>
 
-      {/* MET calculator */}
       <section className="card-paper p-4 space-y-3">
         <h2 className="font-hand text-xl font-bold flex items-center gap-2">
           <Gauge size={20} /> Calo tiêu hao (MET)
@@ -190,14 +175,13 @@ export default function HealthPage() {
           </label>
         </div>
         <button
-          onClick={addActivity}
+          onClick={handleAddActivity}
           className="btn-sketch w-full bg-[#F5C97B] font-hand text-lg font-bold py-2"
         >
           Tính & lưu: ~{calcCalories().toFixed(0)} kcal
         </button>
       </section>
 
-      {/* Step counter */}
       <section className="card-paper p-4 space-y-3">
         <h2 className="font-hand text-xl font-bold flex items-center gap-2">
           <Footprints size={20} /> Bộ đếm bước chân
@@ -224,7 +208,7 @@ export default function HealthPage() {
             +500
           </button>
           <button
-            onClick={saveSteps}
+            onClick={handleSaveSteps}
             className="btn-sketch flex-1 bg-[#F5C97B] font-hand font-bold py-2"
           >
             Lưu
@@ -232,7 +216,6 @@ export default function HealthPage() {
         </div>
       </section>
 
-      {/* Vitals */}
       <section className="card-paper p-4 space-y-3">
         <h2 className="font-hand text-xl font-bold flex items-center gap-2">
           <HeartPulse size={20} /> Nhịp tim & Huyết áp
@@ -273,19 +256,23 @@ export default function HealthPage() {
           </label>
         </div>
         <button
-          onClick={saveVitals}
+          onClick={handleSaveVitals}
           className="btn-sketch w-full bg-[#F7C4B8] font-hand text-lg font-bold py-2"
         >
           Lưu chỉ số
         </button>
       </section>
 
-      {/* Log history */}
       <section className="card-paper p-4 space-y-2">
-        <h2 className="font-hand text-xl font-bold">📋 Nhật ký sức khỏe</h2>
+        <div className="flex items-center justify-between">
+          <h2 className="font-hand text-xl font-bold">📋 Nhật ký sức khỏe riêng tư</h2>
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#E8F5DF] border border-[#4A3F35] font-bold text-[#2F5E24]">
+            🔒 Lưu trên máy
+          </span>
+        </div>
         {logs.length === 0 && (
           <p className="text-xs text-[#8B7B6B] text-center py-3">
-            Chưa có nhật ký nào — hãy vận động đi thôi!
+            Chưa có nhật ký nào — hãy vận động hoặc nhập đi bộ/đạp xe ở Ví Xanh nhé!
           </p>
         )}
         <ul className="space-y-1.5 max-h-72 overflow-y-auto nice-scroll">
@@ -295,23 +282,27 @@ export default function HealthPage() {
               className="text-xs bg-[#FFF3DC] border-2 border-[#4A3F35] rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2"
             >
               <div>
-                <p className="font-bold">{log.activity}</p>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <p className="font-bold">{log.activity}</p>
+                  {log.syncedFromWallet && (
+                    <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.2 rounded-full bg-[#A7D58A] border border-[#4A3F35] font-bold">
+                      <Link2 size={10} /> Từ Ví Xanh
+                    </span>
+                  )}
+                </div>
                 <p className="text-[10px] text-[#8B7B6B]">
-                  {new Date(log.created_at).toLocaleTimeString('vi-VN', {
+                  {new Date(log.createdAt).toLocaleTimeString('vi-VN', {
                     hour: '2-digit',
                     minute: '2-digit',
                   })}
                   {log.calories > 0 && ` · ${log.calories.toFixed(0)} kcal`}
                   {log.steps > 0 && ` · ${log.steps.toLocaleString('vi')} bước`}
-                  {log.heart_rate && ` · ❤️ ${log.heart_rate} bpm`}
+                  {log.heartRate && ` · ❤️ ${log.heartRate} bpm`}
                   {log.systolic && ` · 🩺 ${log.systolic}/${log.diastolic}`}
                 </p>
               </div>
               <button
-                onClick={async () => {
-                  await supabase.from('health_logs').delete().eq('id', log.id);
-                  await loadLogs();
-                }}
+                onClick={() => setLogs(removeHealthLog(log.id))}
                 className="text-[#B05B3A] opacity-60 hover:opacity-100 shrink-0"
                 aria-label="Xóa"
               >
