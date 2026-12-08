@@ -4,16 +4,16 @@ import {
   UtensilsCrossed,
   Plug,
   Sparkles,
-  CalendarCheck,
+  Clock,
   AlertTriangle,
-  PartyPopper,
   History,
   Trash2,
   X,
   ChevronDown,
+  Sprout,
 } from 'lucide-react';
 import { useEco } from '@/context/EcoContext';
-import { supabase, today } from '@/lib/supabase';
+import { today } from '@/lib/supabase';
 import {
   TRANSPORT_MODES,
   TRANSPORT_BY_ID,
@@ -26,7 +26,6 @@ import {
   addEntry,
   removeEntry,
   getDay,
-  markCheckedIn,
   seedSampleHistory,
   getRange,
   type DayRecord,
@@ -35,7 +34,7 @@ import {
 type Unit = 'lang' | 'gram';
 
 export default function WalletPage() {
-  const { profile, addCo2, checkIn } = useEco();
+  const { profile, account, addCo2 } = useEco();
   const [selectedMode, setSelectedMode] = useState(TRANSPORT_MODES[0].id);
   const [km, setKm] = useState('');
   const [selectedFood, setSelectedFood] = useState(FOOD_ITEMS[0].id);
@@ -44,13 +43,18 @@ export default function WalletPage() {
   const [selectedAppliance, setSelectedAppliance] = useState(APPLIANCES[0].id);
   const [hours, setHours] = useState('');
   const [toast, setToast] = useState<string | null>(null);
-  const [checkInResult, setCheckInResult] = useState<'ok' | 'over' | null>(null);
   const [todayEntries, setTodayEntries] = useState<DayRecord>(() => getDay(today()));
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [nowTs, setNowTs] = useState(Date.now());
 
   useEffect(() => {
     seedSampleHistory();
     setTodayEntries(getDay(today()));
+  }, []);
+
+  useEffect(() => {
+    const t = setInterval(() => setNowTs(Date.now()), 1000);
+    return () => clearInterval(t);
   }, []);
 
   const pct = Math.min(100, (profile.co2Today / DAILY_LIMIT_KG) * 100);
@@ -94,8 +98,8 @@ export default function WalletPage() {
     setKm('');
     flash(
       kg === 0
-        ? `Tuyệt vời! ${kmNum}km ${mode.label} không xả tí CO2 nào 🌱`
-        : `+${kg.toFixed(2)}kg CO2 từ ${mode.label}`,
+        ? `Tuyệt vời! ${kmNum}km ${mode.label} không thêm gánh nặng cho Ví Xám 🌱`
+        : `Ví Xám +${kg.toFixed(2)}kg CO2 từ ${mode.label}`,
     );
   };
 
@@ -117,7 +121,7 @@ export default function WalletPage() {
       }),
     );
     setFoodQty('');
-    flash(`${selectedFoodItem.emoji} ${selectedFoodItem.label}: +${kg.toFixed(2)}kg CO2`);
+    flash(`${selectedFoodItem.emoji} ${selectedFoodItem.label}: +${kg.toFixed(2)}kg vào Ví Xám`);
   };
 
   const addPower = async () => {
@@ -137,7 +141,7 @@ export default function WalletPage() {
       }),
     );
     setHours('');
-    flash(`${selectedApplianceItem.emoji} ${selectedApplianceItem.label}: +${kg.toFixed(2)}kg CO2`);
+    flash(`${selectedApplianceItem.emoji} ${selectedApplianceItem.label}: +${kg.toFixed(2)}kg vào Ví Xám`);
   };
 
   const deleteEntry = async (entryId: string, co2Kg: number) => {
@@ -146,21 +150,28 @@ export default function WalletPage() {
     flash('Đã xóa mục nhập sai');
   };
 
-  const doCheckIn = async () => {
-    const result = await checkIn();
-    setTodayEntries(markCheckedIn(today(), result === 'over'));
-    if (result !== 'already') setCheckInResult(result);
-  };
+  // Countdown to 00:00 auto-settlement
+  const midnight = new Date();
+  midnight.setHours(24, 0, 0, 0);
+  const msLeft = Math.max(0, midnight.getTime() - nowTs);
+  const hrsLeft = Math.floor(msLeft / 3600000);
+  const minLeft = Math.floor((msLeft % 3600000) / 60000);
+  const secLeft = Math.floor((msLeft % 60000) / 1000);
+  const countdown = `${String(hrsLeft).padStart(2, '0')}:${String(minLeft).padStart(2, '0')}:${String(secLeft).padStart(2, '0')}`;
 
   return (
     <div className="px-4 pt-6 space-y-5">
-      <header className="text-center">
+      <header className="text-center space-y-1.5">
         <h1 className="font-hand text-3xl font-bold text-[#4A3F35]">
-          🌿 Ví Xanh của bạn
+          🩶 Ví Xám của bạn
         </h1>
-        <p className="text-sm text-[#8B7B6B] mt-1">
-          Hạn mức trong ngày: {DAILY_LIMIT_KG} kg CO2
+        <p className="text-[11px] text-[#6E5C4A] max-w-xs mx-auto leading-snug">
+          Ví Xám là nơi ghi lại lượng khí thải CO₂ bạn đã thải ra trong ngày (hạn mức tối đa {DAILY_LIMIT_KG} kg) — giữ ví càng nhẹ, bạn càng nhận nhiều Điểm Xanh!
         </p>
+        <div className="inline-flex items-center gap-1.5 bg-[#D9F0C5] border-2 border-[#4A3F35] rounded-full px-3 py-1 text-xs font-bold text-[#4A3F35]">
+          <Sprout size={14} className="text-[#4A7B3A]" />
+          Bạn đang có: {account.greenPoints.toLocaleString('vi')} Điểm Xanh · 🔥 {account.greenDays} ngày chuỗi
+        </div>
       </header>
 
       {/* Progress bar */}
@@ -171,7 +182,7 @@ export default function WalletPage() {
               {profile.co2Today.toFixed(2)}
               <span className="text-lg ml-1">kg</span>
             </p>
-            <p className="text-xs text-[#8B7B6B] mt-1">CO2 hôm nay</p>
+            <p className="text-xs text-[#8B7B6B] mt-1">Đang nằm trong Ví Xám hôm nay</p>
           </div>
           <span
             className={`font-hand text-sm px-3 py-1 rounded-full border-2 border-[#4A3F35] ${
@@ -183,17 +194,17 @@ export default function WalletPage() {
             }`}
           >
             {profile.co2Today <= SOFT_LIMIT_KG
-              ? 'Đang xanh lắm!'
+              ? 'Ví đang nhẹ lắm!'
               : profile.co2Today <= DAILY_LIMIT_KG
-                ? 'Gần chạm hạn mức'
-                : 'Vượt hạn mức!'}
+                ? 'Gần đầy Ví Xám'
+                : 'Tràn Ví Xám rồi!'}
           </span>
         </div>
-        <div className="h-6 rounded-full border-2 border-[#4A3F35] bg-[#F3E7CE] overflow-hidden relative">
+        <div className="h-6 rounded-full border-2 border-[#4A3F35] bg-[#E6E2DA] overflow-hidden relative">
           <div
             className={`h-full rounded-full transition-all duration-700 ${
               profile.co2Today <= SOFT_LIMIT_KG
-                ? 'bg-[#A7D58A]'
+                ? 'bg-[#94A3B8]'
                 : profile.co2Today <= DAILY_LIMIT_KG
                   ? 'bg-[#F5C97B]'
                   : 'bg-[#E88B6F]'
@@ -201,14 +212,48 @@ export default function WalletPage() {
             style={{ width: `${pct}%` }}
           />
           <span className="absolute inset-0 flex items-center justify-center text-[11px] font-bold text-[#4A3F35]">
-            {pct.toFixed(0)}% hạn mức
+            {pct.toFixed(0)}% sức chứa Ví Xám ({DAILY_LIMIT_KG}kg)
           </span>
         </div>
-        {profile.co2Today > SOFT_LIMIT_KG && !profile.checkedIn && (
+        {profile.co2Today > SOFT_LIMIT_KG && (
           <p className="mt-3 text-xs bg-[#FCE8B8] border-2 border-[#4A3F35] rounded-xl p-2 flex items-start gap-2">
             <AlertTriangle size={16} className="shrink-0 mt-0.5 text-[#B07B3A]" />
-            Bạn đang vượt 4kg rồi. Nếu đi thêm bằng xe xăng sẽ khó về mức an toàn
-            — thử chuyển sang buýt điện hoặc xe đạp cho đoạn đường ngắn nhé!
+            Ví Xám đã vượt 4kg rồi. Nếu đi thêm bằng xe xăng sẽ dễ tràn 5,5kg lúc 00:00 — thử chuyển sang buýt điện hoặc xe đạp cho đoạn đường ngắn nhé!
+          </p>
+        )}
+      </section>
+
+      {/* Auto 00:00 Settlement Status Card */}
+      <section className="card-paper p-4 space-y-2.5 bg-[#F6F4EF]">
+        <div className="flex items-center justify-between">
+          <h2 className="font-hand text-xl font-bold flex items-center gap-2 text-[#4A3F35]">
+            <Clock size={20} className="text-[#64748B]" /> Tự động chốt sổ lúc 00:00
+          </h2>
+          <span className="font-mono text-xs font-bold bg-[#FFFDF6] border-2 border-[#4A3F35] px-2.5 py-1 rounded-lg">
+            ⏳ {countdown}
+          </span>
+        </div>
+        <p className="text-xs text-[#6E5C4A] leading-relaxed">
+          Hệ thống sẽ tự động khóa sổ ngay khi qua <b>00:00</b> mỗi đêm. Hãy nhập đủ hoạt động trong ngày để giữ chuỗi xanh cá nhân & Chuỗi Đồng Hành!
+        </p>
+        <div
+          className={`text-xs border-2 border-[#4A3F35] rounded-xl p-2.5 font-bold ${
+            todayEntries.entries.length === 0
+              ? 'bg-[#FFF3DC] text-[#6E5C4A]'
+              : profile.co2Today <= DAILY_LIMIT_KG
+                ? 'bg-[#D9F0C5] text-[#3B662C]'
+                : 'bg-[#F7C4B8] text-[#8F3A26]'
+          }`}
+        >
+          {todayEntries.entries.length === 0
+            ? '📝 Chưa có hoạt động nào hôm nay — nhập ít nhất 1 mục để 00:00 tính ngày xanh nhé!'
+            : profile.co2Today <= DAILY_LIMIT_KG
+              ? `✨ Dự kiến 00:00: Đạt chuẩn xanh! Tự cộng +${10 + Math.round((DAILY_LIMIT_KG - profile.co2Today) * 2)} Điểm Xanh & +1 Chuỗi ngày xanh.`
+              : '⚠️ Cảnh báo 00:00: Ví Xám đang vượt 5,5kg — qua 0h sẽ reset chuỗi và phạt Quán ăn ngày mai!'}
+        </div>
+        {profile.penaltyActive && (
+          <p className="text-xs bg-[#F7C4B8] border-2 border-[#4A3F35] rounded-xl p-2">
+            😔 Hôm qua Ví Xám bị tràn nên hôm nay Quán ăn đang chịu phạt. Hôm nay giữ dưới 5,5kg để gỡ phạt vào 00:00 nhé!
           </p>
         )}
       </section>
@@ -260,7 +305,7 @@ export default function WalletPage() {
         </div>
       </section>
 
-      {/* Food input (per lang / gram) */}
+      {/* Food input */}
       <section className="card-paper p-4 space-y-3">
         <h2 className="font-hand text-xl font-bold flex items-center gap-2">
           <UtensilsCrossed size={20} /> Ăn uống hôm nay
@@ -299,7 +344,8 @@ export default function WalletPage() {
             onClick={() => setFoodUnit((u) => (u === 'lang' ? 'gram' : 'lang'))}
             className="btn-sketch bg-[#D9E8F5] text-xs font-bold px-3 whitespace-nowrap"
           >
-            {foodUnit === 'lang' ? 'Lạng (100g)' : 'Gram (g)'} <ChevronDown size={12} className="inline" />
+            {foodUnit === 'lang' ? 'Lạng (100g)' : 'Gram (g)'}{' '}
+            <ChevronDown size={12} className="inline" />
           </button>
         </div>
         <div className="flex gap-2">
@@ -326,7 +372,7 @@ export default function WalletPage() {
         )}
       </section>
 
-      {/* Electricity input (per hour) */}
+      {/* Electricity input */}
       <section className="card-paper p-4 space-y-3">
         <h2 className="font-hand text-xl font-bold flex items-center gap-2">
           <Plug size={20} /> Điện & Điều hòa hôm nay
@@ -399,7 +445,7 @@ export default function WalletPage() {
           <div>
             <p className="font-hand text-lg font-bold text-[#4A3F35]">Lịch sử 3 tháng</p>
             <p className="text-[11px] text-[#8B7B6B]">
-              Xem lại 90 ngày phát thải của bạn
+              Xem lại 90 ngày phát thải trong Ví Xám
             </p>
           </div>
         </div>
@@ -414,32 +460,6 @@ export default function WalletPage() {
         <RouteSuggestion co2Today={profile.co2Today} />
       </section>
 
-      {/* Check-in */}
-      <section className="card-paper p-4 space-y-3">
-        <h2 className="font-hand text-xl font-bold flex items-center gap-2">
-          <CalendarCheck size={20} /> Chốt sổ cuối ngày
-        </h2>
-        <p className="text-xs text-[#8B7B6B]">
-          Chốt sổ để tổng kết ngày. Nếu vượt {DAILY_LIMIT_KG}kg, Quán ăn Việt Nam
-          sẽ bị phạt — khách đến chậm hơn và tiền tip giảm!
-        </p>
-        <button
-          onClick={doCheckIn}
-          disabled={profile.checkedIn}
-          className={`btn-sketch w-full font-hand text-lg font-bold py-2.5 ${
-            profile.checkedIn ? 'bg-[#E4D9C3] opacity-70' : 'bg-[#A7D58A]'
-          }`}
-        >
-          {profile.checkedIn ? 'Đã chốt sổ hôm nay ✓' : 'Chốt sổ cuối ngày'}
-        </button>
-        {profile.penaltyActive && (
-          <p className="text-xs bg-[#F7C4B8] border-2 border-[#4A3F35] rounded-xl p-2">
-            😔 Hôm nay bạn vượt hạn mức, quán đang bị phạt. Ngày mai bù đắp lại
-            nhé!
-          </p>
-        )}
-      </section>
-
       {/* Toast */}
       {toast && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-28 z-50 animate-pop-in">
@@ -450,55 +470,11 @@ export default function WalletPage() {
       )}
 
       {/* History modal */}
-      {historyOpen && (
-        <HistoryModal onClose={() => setHistoryOpen(false)} />
-      )}
-
-      {/* Check-in modal */}
-      {checkInResult && (
-        <div
-          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-6"
-          onClick={() => setCheckInResult(null)}
-        >
-          <div
-            className="card-paper p-6 text-center max-w-xs w-full animate-pop-in bg-[#FFF9EC]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {checkInResult === 'ok' ? (
-              <>
-                <PartyPopper size={48} className="mx-auto text-[#7FB069]" />
-                <h3 className="font-hand text-2xl font-bold mt-2">Tuyệt vời!</h3>
-                <p className="text-sm mt-1">
-                  Hôm nay bạn chỉ dùng {profile.co2Today.toFixed(2)}kg CO2 — trong
-                  hạn mức 5.5kg. Quán ăn hoạt động hết công suất, khách lại đông
-                  ngay!
-                </p>
-              </>
-            ) : (
-              <>
-                <span className="text-5xl">😢</span>
-                <h3 className="font-hand text-2xl font-bold mt-2">Ôi không...</h3>
-                <p className="text-sm mt-1">
-                  Hôm nay bạn đã dùng {profile.co2Today.toFixed(2)}kg CO2 — vượt
-                  hạn mức 5.5kg. Quán ăn bị phạt: khách đến chậm và tip ít hơn.
-                  Mai mình bù đắp lại nhé!
-                </p>
-              </>
-            )}
-            <button
-              onClick={() => setCheckInResult(null)}
-              className="btn-sketch bg-[#F5C97B] font-hand font-bold text-lg px-8 mt-4"
-            >
-              Đã rõ!
-            </button>
-          </div>
-        </div>
-      )}
+      {historyOpen && <HistoryModal onClose={() => setHistoryOpen(false)} />}
     </div>
   );
 }
 
-// ---------- Today's log with per-entry delete ----------
 function TodayLogSection({
   record,
   onDelete,
@@ -526,7 +502,7 @@ function TodayLogSection({
                   {e.detail}
                 </p>
                 <p className="text-[10px] text-[#8B7B6B]">
-                  {e.label} · {e.co2Kg.toFixed(2)}kg CO2 ·{' '}
+                  {e.label} · +{e.co2Kg.toFixed(2)}kg Ví Xám ·{' '}
                   {new Date(e.createdAt).toLocaleTimeString('vi-VN', {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -548,7 +524,6 @@ function TodayLogSection({
   );
 }
 
-// ---------- 3-month history modal with chart ----------
 type RangeFilter = 7 | 30 | 90;
 
 function HistoryModal({ onClose }: { onClose: () => void }) {
@@ -559,7 +534,11 @@ function HistoryModal({ onClose }: { onClose: () => void }) {
   const totals = useMemo(() => {
     const sum = records.reduce((s, r) => s + r.totalCo2, 0);
     const active = records.filter((r) => r.totalCo2 > 0).length || 1;
-    return { sum, avg: sum / active, over: records.filter((r) => r.totalCo2 > DAILY_LIMIT_KG).length };
+    return {
+      sum,
+      avg: sum / active,
+      over: records.filter((r) => r.totalCo2 > DAILY_LIMIT_KG).length,
+    };
   }, [records]);
 
   const maxVal = Math.max(DAILY_LIMIT_KG * 1.2, ...records.map((r) => r.totalCo2));
@@ -593,7 +572,6 @@ function HistoryModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="overflow-y-auto nice-scroll p-3 space-y-3">
-          {/* Stats */}
           <div className="grid grid-cols-3 gap-2 text-center">
             <div className="rounded-xl border-2 border-[#4A3F35] bg-[#FFF3DC] p-2">
               <p className="font-hand text-lg font-bold">{totals.sum.toFixed(1)}</p>
@@ -609,13 +587,11 @@ function HistoryModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          {/* Bar chart */}
           <div className="rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] p-3">
             <p className="text-[11px] font-bold text-[#6E5C4A] mb-2">
-              Biểu đồ CO2 theo ngày (đường ngang = hạn mức 5,5kg)
+              Biểu đồ Ví Xám theo ngày (đường ngang = hạn mức 5,5kg)
             </p>
             <div className="relative h-36 flex items-end gap-[2px]">
-              {/* limit line */}
               <div
                 className="absolute left-0 right-0 border-t-2 border-dashed border-[#E86A5B] z-10"
                 style={{ bottom: `${(DAILY_LIMIT_KG / maxVal) * 100}%` }}
@@ -654,20 +630,8 @@ function HistoryModal({ onClose }: { onClose: () => void }) {
               <span>{records[0]?.day.slice(5)}</span>
               <span>{records[records.length - 1]?.day.slice(5)}</span>
             </div>
-            <div className="flex gap-3 mt-2 text-[10px] font-bold">
-              <span className="flex items-center gap-1">
-                <span className="w-3 h-3 rounded bg-[#A7D58A] inline-block" /> Đạt chuẩn
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="w-3 h-3 rounded bg-[#F5A05B] inline-block" /> Vượt nhẹ
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="w-3 h-3 rounded bg-[#E8705B] inline-block" /> Vượt nhiều
-              </span>
-            </div>
           </div>
 
-          {/* Day list */}
           <div className="space-y-1.5">
             <p className="text-xs font-bold text-[#6E5C4A]">Bấm vào từng ngày để xem chi tiết:</p>
             {records
@@ -690,7 +654,9 @@ function HistoryModal({ onClose }: { onClose: () => void }) {
                   </span>
                   <span className="flex items-center gap-2">
                     <span
-                      className={`font-hand font-bold ${r.totalCo2 > DAILY_LIMIT_KG ? 'text-[#E86A5B]' : 'text-[#4A7B3A]'}`}
+                      className={`font-hand font-bold ${
+                        r.totalCo2 > DAILY_LIMIT_KG ? 'text-[#E86A5B]' : 'text-[#4A7B3A]'
+                      }`}
                     >
                       {r.totalCo2.toFixed(2)} kg
                     </span>
@@ -702,7 +668,6 @@ function HistoryModal({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
-      {/* Day detail modal */}
       {detailDay && (
         <div
           className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4"
@@ -726,7 +691,7 @@ function HistoryModal({ onClose }: { onClose: () => void }) {
               </button>
             </div>
             <p className="text-sm font-bold mb-3">
-              Tổng: {detailDay.totalCo2.toFixed(2)} kg CO2{' '}
+              Tổng Ví Xám: {detailDay.totalCo2.toFixed(2)} kg CO2{' '}
               {detailDay.totalCo2 > DAILY_LIMIT_KG ? (
                 <span className="text-[#E86A5B]">⚠️ Vượt hạn mức</span>
               ) : (
@@ -760,7 +725,7 @@ function DayDetailList({ record }: { record: DayRecord }) {
           <ul className="space-y-0.5 pl-2">
             {Object.entries(transport).map(([k, v]) => (
               <li key={k}>
-                • {k}: {v.toFixed(1)} km
+                - {k}: {v.toFixed(1)} km
               </li>
             ))}
           </ul>
@@ -772,7 +737,7 @@ function DayDetailList({ record }: { record: DayRecord }) {
           <ul className="space-y-0.5 pl-2">
             {Object.entries(food).map(([k, v]) => (
               <li key={k}>
-                • {k}: {v.toFixed(0)} lạng
+                - {k}: {v.toFixed(0)} lạng
               </li>
             ))}
           </ul>
@@ -784,7 +749,7 @@ function DayDetailList({ record }: { record: DayRecord }) {
           <ul className="space-y-0.5 pl-2">
             {Object.entries(power).map(([k, v]) => (
               <li key={k}>
-                • {k}: {v.toFixed(1)} giờ
+                - {k}: {v.toFixed(1)} giờ
               </li>
             ))}
           </ul>
@@ -819,32 +784,30 @@ function RouteSuggestion({ co2Today }: { co2Today: number }) {
           <p className="font-bold">🏍️ Xe máy xăng ({distanceKm}km)</p>
           <p>⏱ ~{gasMin.toFixed(0)} phút</p>
           <p>💸 ~{gasFuelCost.toLocaleString('vi')}đ xăng</p>
-          <p>💨 {gasCo2.toFixed(2)}kg CO2</p>
+          <p>💨 +{gasCo2.toFixed(2)}kg Ví Xám</p>
           <p className="font-bold text-[#B05B3A]">⏰ Kịp giờ: 85%</p>
         </div>
         <div className="rounded-xl border-2 border-[#4A3F35] bg-[#D9F0C5] p-2.5">
           <p className="font-bold">🚎 Buýt điện ({distanceKm}km)</p>
           <p>⏱ ~{ebusMin.toFixed(0)} phút (chờ xe)</p>
           <p>💸 ~{ebusCost.toLocaleString('vi')}đ vé</p>
-          <p>💨 {ebusCo2.toFixed(2)}kg CO2</p>
+          <p>💨 +{ebusCo2.toFixed(2)}kg Ví Xám</p>
           <p className="font-bold text-[#4A7B3A]">⏰ Kịp giờ: 70%</p>
         </div>
       </div>
       <p className="text-xs leading-relaxed">
-        Chuyển sang <b>buýt điện</b> cho chặng này bạn tiết kiệm{' '}
-        <b>{(gasCo2 - ebusCo2).toFixed(2)}kg CO2</b> và{' '}
-        <b>{(gasFuelCost - ebusCost).toLocaleString('vi')}đ</b>, nhưng chậm hơn
-        khoảng <b>{(ebusMin - gasMin).toFixed(0)} phút</b> — nhớ xuất phát sớm
-        nhé!
+        Chuyển sang <b>buýt điện</b> cho chặng này bạn giảm được{' '}
+        <b>{(gasCo2 - ebusCo2).toFixed(2)}kg CO2</b> cho Ví Xám và tiết kiệm{' '}
+        <b>{(gasFuelCost - ebusCost).toLocaleString('vi')}đ</b>, chỉ chậm hơn khoảng{' '}
+        <b>{(ebusMin - gasMin).toFixed(0)} phút</b> — nhớ xuất phát sớm nhé!
       </p>
       <p className="text-xs leading-relaxed">
         Nếu quãng đường ngắn dưới 3km, <b>xe đạp</b> chỉ tốn ~{bikeMin.toFixed(0)}{' '}
-        phút/3km, 0đ tiền xe, 0kg CO2, còn rèn sức khỏe nữa!
+        phút/3km, 0đ tiền xe, 0kg khí thải, còn rèn sức khỏe nữa!
       </p>
       {co2Today > SOFT_LIMIT_KG && (
         <p className="text-xs bg-[#FCE8B8] border-2 border-[#4A3F35] rounded-xl p-2">
-          💡 Mẹo nhẹ nhàng: hôm nay ví xanh hơi nặng rồi, các điểm đến gần đây
-          thử đi bộ hoặc xe đạp để lì xì cho Trái Đất một hơi thở nhé!
+          💡 Mẹo nhẹ nhàng: hôm nay Ví Xám hơi nặng rồi, các điểm đến gần đây thử đi bộ hoặc xe đạp để lì xì cho Trái Đất một hơi thở nhé!
         </p>
       )}
     </div>
