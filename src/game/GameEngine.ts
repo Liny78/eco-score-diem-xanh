@@ -28,7 +28,7 @@ export type DishId = (typeof DISHES)[number]['id'];
 export const STAFF_TYPES = [
   { id: 'waiter', label: 'Thú phục vụ', desc: 'Phục vụ món nhanh hơn 60%', cost: 120 },
   { id: 'cashier', label: 'Thú thu ngân', desc: 'Tiền tip tăng 30%', cost: 180 },
-  { id: 'cleaner', label: 'Thú dọn dẹp', desc: 'Tự gom Nón Lá trên sàn', cost: 150 },
+  { id: 'cleaner', label: 'Thú dọn dẹp', desc: 'Tự gom Tre Xanh trên sàn', cost: 150 },
   { id: 'chef2', label: 'Phụ bếp Gấu', desc: 'Tăng 25% giá trị mọi món ăn', cost: 260 },
   { id: 'bard', label: 'Nhạc công Sẻ', desc: 'Khách vui vẻ, thưởng thêm +2 XP/lượt', cost: 340 },
 ] as const;
@@ -1157,26 +1157,66 @@ export class GameEngine {
 
   private drawCoin(coin: Coin) {
     const ctx = this.ctx!;
+    ctx.save();
+    const scale = coin.big ? 1.35 : 1;
+    const x = coin.x;
+    const y = coin.y;
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(74, 63, 53, 0.2)';
+    ctx.beginPath();
+    ctx.ellipse(x, y + 1, 11 * scale, 3 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Green bamboo stalk (Tre Xanh)
+    ctx.save();
+    ctx.translate(x, y - 11 * scale);
+    ctx.rotate(-0.18);
+
+    const w = 10 * scale;
+    const h = 22 * scale;
     ctx.strokeStyle = '#4A3F35';
     ctx.lineWidth = 2;
-    const scale = coin.big ? 1.4 : 1;
-    ctx.fillStyle = '#D9A05B';
+    ctx.fillStyle = '#7FB069';
     ctx.beginPath();
-    ctx.moveTo(coin.x - 11 * scale, coin.y);
-    ctx.lineTo(coin.x, coin.y - 14 * scale);
-    ctx.lineTo(coin.x + 11 * scale, coin.y);
-    ctx.closePath();
+    ctx.roundRect(-w / 2, -h / 2, w, h, 2.5 * scale);
     ctx.fill();
     ctx.stroke();
+
+    // Inner highlight
+    ctx.fillStyle = '#A7D58A';
+    ctx.fillRect(-w / 2 + 1.5 * scale, -h / 2 + 1.5 * scale, 2.5 * scale, h - 3 * scale);
+
+    // Bamboo nodes
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.ellipse(coin.x, coin.y, 11 * scale, 3.5 * scale, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#C8904A';
+    ctx.moveTo(-w / 2 - 1 * scale, -3 * scale);
+    ctx.lineTo(w / 2 + 1 * scale, -3 * scale);
+    ctx.moveTo(-w / 2 - 1 * scale, 5 * scale);
+    ctx.lineTo(w / 2 + 1 * scale, 5 * scale);
+    ctx.stroke();
+
+    // Bamboo leaf
+    ctx.fillStyle = '#689F38';
+    ctx.beginPath();
+    ctx.ellipse(w / 2 + 5 * scale, -5 * scale, 6 * scale, 2.5 * scale, -0.45, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#FFF3DC';
-    ctx.font = `bold ${Math.round(9 * scale)}px "Quicksand", sans-serif`;
+
+    ctx.restore();
+
+    // Value label
+    ctx.font = `bold ${Math.round(10 * scale)}px "Quicksand", sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillText(String(coin.value), coin.x, coin.y - 3);
+    ctx.textBaseline = 'middle';
+    const label = String(coin.value);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#4A3F35';
+    ctx.strokeText(label, x, y - 9 * scale);
+    ctx.fillStyle = '#FFF9EC';
+    ctx.fillText(label, x, y - 9 * scale);
+
+    ctx.restore();
   }
 }
 
