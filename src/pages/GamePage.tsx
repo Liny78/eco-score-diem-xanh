@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { Users, Menu, Coins, Star, X, Trophy, Clock, Gift, Sparkles } from 'lucide-react';
+import { Users, Menu, Coins, X, Trophy, Clock, Gift, Sparkles } from 'lucide-react';
 import { useEco } from '@/context/EcoContext';
 import { today } from '@/lib/supabase';
 import {
@@ -121,7 +121,7 @@ export default function GamePage() {
           setEventBanner('💥 Chồn Hôi lẻn vào! Bấm 3 lần để đuổi đi!');
           playAlarm();
         } else if (kind === 'thief') {
-          setEventBanner('🚨 Kẻ Trộm Nón Lá! Bấm chặn kẻo mất tiền!');
+          setEventBanner('🚨 Kẻ Trộm Tre Xanh! Bấm chặn kẻo mất tiền!');
           playAlarm();
         }
         setTimeout(() => setEventBanner(null), 4000);
@@ -189,7 +189,7 @@ export default function GamePage() {
   const handleInvite = () => {
     const ok = engineRef.current?.invite();
     if (ok) playDoorBell();
-    else flash('Hết bàn rồi, chờ khách ăn xong hoặc nâng cấp Bàn gỗ tre nhé!');
+    else flash('Hết bàn rồi, chờ khách ăn xong hoặc nâng cấp Bàn ghế tre nhé!');
   };
 
   const handleCollect = () => {
@@ -199,17 +199,11 @@ export default function GamePage() {
         setTimeout(() => playTing(i * 2), i * 70);
       }
       const cur = stateRef.current;
-      let stars = cur.stars;
-      let msg = `Thu hoạch ${total} Nón Lá + 5 XP!`;
-      if (Math.random() < 0.35) {
-        stars += 1;
-        msg = `Thu hoạch ${total} Nón Lá + 1 Sao Xanh + 5 XP!`;
-      }
-      const leveled = applyGameXp({ ...cur, coins: cur.coins + total, stars }, 5);
+      const leveled = applyGameXp({ ...cur, coins: cur.coins + total }, 5);
       persistState({ ...leveled, penalty: cur.penalty });
-      flash(msg);
+      flash(`Thu hoạch ${total} Tre Xanh 🎋 + 5 XP!`);
     } else {
-      flash('Chưa có Nón Lá nào trên sàn.');
+      flash('Chưa có Tre Xanh nào trên sàn.');
     }
   };
 
@@ -221,7 +215,7 @@ export default function GamePage() {
       return;
     }
     if (cur.coins < cost) {
-      flash(`Cần ${cost} Nón Lá!`);
+      flash(`Cần ${cost} Tre Xanh 🎋!`);
       return;
     }
     const leveled = applyGameXp(
@@ -241,7 +235,7 @@ export default function GamePage() {
     }
     if (cur.unlockedDishes.includes(dishId)) return;
     if (cur.coins < cost) {
-      flash(`Cần ${cost} Nón Lá!`);
+      flash(`Cần ${cost} Tre Xanh 🎋!`);
       return;
     }
     const leveled = applyGameXp(
@@ -262,7 +256,7 @@ export default function GamePage() {
     const cur = stateRef.current;
     if (cur.staff.includes(staffId)) return;
     if (cur.coins < cost) {
-      flash(`Cần ${cost} Nón Lá!`);
+      flash(`Cần ${cost} Tre Xanh 🎋!`);
       return;
     }
     const leveled = applyGameXp(
@@ -285,7 +279,7 @@ export default function GamePage() {
     persistState({ ...leveled, penalty: cur.penalty });
     setQuests((prev) => ({ ...prev, claimed: [...prev.claimed, questId] }));
     playReward();
-    setClaimedFlash(`Đã nhận ${reward.toLocaleString('vi')} Nón Lá + 20 XP!`);
+    setClaimedFlash(`Đã nhận ${reward.toLocaleString('vi')} Tre Xanh 🎋 + 20 XP!`);
     setTimeout(() => setClaimedFlash(null), 2500);
   };
 
@@ -320,11 +314,8 @@ export default function GamePage() {
             )}
           </div>
           <div className="flex gap-1.5">
-            <span className="card-paper px-2.5 py-1 text-xs font-bold flex items-center gap-1 bg-[#FCE8B8]">
-              <Coins size={13} /> {game.coins.toLocaleString('vi')}
-            </span>
             <span className="card-paper px-2.5 py-1 text-xs font-bold flex items-center gap-1 bg-[#D9F0C5]">
-              <Star size={13} /> {game.stars}
+              <span>🎋</span> {game.coins.toLocaleString('vi')}
             </span>
             <button
               onClick={() => setQuestsOpen(true)}
@@ -401,6 +392,27 @@ export default function GamePage() {
         <Menu size={20} /> Nâng cấp & Thực đơn quán
       </button>
 
+      {/* Hướng dẫn chơi nhanh */}
+      <section className="card-paper bg-[#FFF9EC] p-3 text-xs space-y-1.5 text-[#4A3F35]">
+        <p className="font-hand text-base font-bold text-[#4A3F35]">
+          📖 Mẹo quản lý Quán Ăn Xanh
+        </p>
+        <ul className="space-y-1 leading-relaxed text-[#6E5C4A]">
+          <li>
+            • <strong className="text-[#4A3F35]">Mời khách:</strong> Bấm <strong>Mời Khách</strong> để đón thực khách ghé bàn gọi món.
+          </li>
+          <li>
+            • <strong className="text-[#4A3F35]">Thu hoạch tiền:</strong> Bấm <strong>Thu hoạch</strong> (hoặc chạm trực tiếp vào bó tre trên sàn) để gom <strong>Tre Xanh 🎋</strong> — tổng số tiền hiện có hiển thị ngay ở <strong>góc trên bên phải</strong>.
+          </li>
+          <li>
+            • <strong className="text-[#4A3F35]">Nâng cấp quán:</strong> Bấm <strong>Nâng cấp & Thực đơn quán</strong> để dùng Tre Xanh sắm thêm bàn ghế, mở món mới và thuê nhân viên.
+          </li>
+          <li>
+            • <strong className="text-[#B05B3A]">Cảnh báo trộm đồ:</strong> Nếu <strong>Ví Xám</strong> vượt mức Carbon cho phép, <strong>kẻ trộm</strong> sẽ lẻn vào quán cuỗm mất tiền/đồ (hãy bấm liên tục vào kẻ trộm để đuổi đi!).
+          </li>
+        </ul>
+      </section>
+
       {flashMsg && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-28 z-50 animate-pop-in">
           <div className="card-paper bg-[#FFF9EC] px-4 py-2 text-sm font-hand font-bold max-w-[85vw] text-center">
@@ -472,7 +484,7 @@ export default function GamePage() {
                         onClick={() => claimQuest(def.id, def.reward)}
                         className="btn-sketch w-full bg-[#E86A5B] text-white font-hand text-lg font-bold py-1.5 animate-wobble"
                       >
-                        NHẬN THƯỞNG {def.reward.toLocaleString('vi')} NÓN LÁ!
+                        NHẬN THƯỞNG {def.reward.toLocaleString('vi')} TRE XANH 🎋!
                       </button>
                     ) : null}
                   </div>
@@ -559,7 +571,7 @@ export default function GamePage() {
                       <div>
                         <p className="font-bold">
                           {d.label}{' '}
-                          <span className="text-xs font-normal">· giá {d.price} Nón Lá</span>
+                          <span className="text-xs font-normal">· giá {d.price} 🎋</span>
                         </p>
                         <p className="text-[11px] text-[#8B7B6B]">
                           {unlocked
