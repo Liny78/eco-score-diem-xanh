@@ -67,42 +67,14 @@ function getOfficialPortals(question: string, reply: string): SourceItem[] {
   return portals;
 }
 
-async function callGemini(
-  apiKey: string,
-  model: string,
-  systemText: string,
-  contents: any[],
-  useSearch: boolean,
-) {
-  const body: any = {
-    systemInstruction: { parts: [{ text: systemText }] },
-    contents,
-    generationConfig: { temperature: 0.3 },
-  };
-  if (useSearch) {
-    body.tools = [{ google_search: {} }];
-  }
-
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    },
-  );
-  const data = await response.json();
-  return { ok: response.ok, status: response.status, data };
-}
-
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return res.status(500).json({ error: 'Chưa cấu hình GEMINI_API_KEY trên Vercel.' });
+  const rawKey = (process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || '').trim();
+  if (!rawKey) {
+    return res.status(500).json({ error: 'Chưa cấu hình API Key trên Vercel.' });
   }
 
   try {
@@ -116,6 +88,47 @@ export default async function handler(req: any, res: any) {
       : '';
 
     const systemText = BASE_SYSTEM_PROMPT + contextNote;
+
+    // Tự động dùng Groq nếu mã bắt đầu bằng gsk_
+    if (rawKey.startsWith('gsk_')) {
+      const messages = [
+        { role: 'system', content: systemText },
+        ...history.map((m: { role: string; text: string }) => ({
+          role: m.role === 'user' ? 'user' : 'assistant',
+          content: m.text,
+        })),
+        { role: 'user', content: message },
+      ];
+
+      const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${rawKey}`,
+        },
+        body: JSON.stringify({
+          model: 'llama-3.3-70b-versatile',
+          messages,
+          temperature: 0.3,
+          max_tokens: 1024,
+        }),
+      });
+
+      const groqData = await groqRes.json();
+      if (!groqRes.ok) {
+        return res.status(groqRes.status).json({
+          error: groqData?.error?.message || 'Lỗi khi gọi Groq API',
+        });
+      }
+
+      const reply =
+        groqData?.choices?.[0]?.message?.content ||
+        'Xin lỗi, hiện chưa thể tổng hợp câu trả lời.';
+      const sources = getOfficialPortals(message, reply);
+      return res.status(200).json({ reply, sources });
+    }
+
+    // Dự phòng gọi Gemini nếu dùng key của Google AI Studio
     const contents = [
       ...history.map((m: { role: string; text: string }) => ({
         role: m.role === 'user' ? 'user' : 'model',
@@ -124,42 +137,31 @@ export default async function handler(req: any, res: any) {
       { role: 'user', parts: [{ text: message }] },
     ];
 
-    // Thử gọi kèm Google Search Grounding trước
-    let result = await callGemini(apiKey, 'gemini-3.5-flash-lite', systemText, contents, true);
+    const geminiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${rawKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemText }] },
+          contents,
+          generationConfig: { temperature: 0.3 },
+        }),
+      },
+    );
 
-    // Nếu gói miễn phí chặn quota của Google Search Grounding, tự động chuyển sang chế độ chuẩn miễn phí
-    if (!result.ok && (result.status === 429 || String(result.data?.error?.message || '').toLowerCase().includes('quota'))) {
-      result = await callGemini(apiKey, 'gemini-3.5-flash-lite', systemText, contents, false);
-    }
-
-    if (!result.ok) {
-      return res.status(result.status).json({
-        error: result.data?.error?.message || 'Lỗi khi gọi Gemini API',
+    const geminiData = await geminiRes.json();
+    if (!geminiRes.ok) {
+      return res.status(geminiRes.status).json({
+        error: geminiData?.error?.message || 'Lỗi khi gọi Gemini API',
       });
     }
 
-    const candidate = result.data?.candidates?.[0];
     const reply =
-      candidate?.content?.parts?.map((p: any) => p.text || '').join('') ||
+      geminiData?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('') ||
       'Xin lỗi, hiện chưa thể tổng hợp câu trả lời.';
-
-    const chunks = candidate?.groundingMetadata?.groundingChunks || [];
-    const seen = new Set<string>();
-    const sources: SourceItem[] = [];
-
-    for (const chunk of chunks) {
-      const uri = chunk?.web?.uri;
-      const title = chunk?.web?.title;
-      if (uri && title && !seen.has(uri)) {
-        seen.add(uri);
-        sources.push({ title, url: uri });
-      }
-    }
-
-    // Nếu chạy ở chế độ miễn phí (không có groundingChunks), đính kèm cổng tra cứu chính thức tương ứng
-    const finalSources = sources.length > 0 ? sources : getOfficialPortals(message, reply);
-
-    return res.status(200).json({ reply, sources: finalSources });
+    const sources = getOfficialPortals(message, reply);
+    return res.status(200).json({ reply, sources });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Lỗi máy chủ nội bộ' });
   }
