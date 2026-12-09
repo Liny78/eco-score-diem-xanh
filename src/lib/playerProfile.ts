@@ -614,19 +614,58 @@ export async function recordCompanionGreenDay(myUid: string, settledDay: string)
   }
 }
 
-// ---------- Local Health Logs (used by HealthPage) ----------
+// ---------- Body Metrics & Local Health Logs (used by HealthPage & WalletPage) ----------
+export interface BodyMetrics {
+  heightCm: number;
+  weightKg: number;
+}
+
+const BODY_METRICS_KEY = 'eco_body_metrics_v1';
+
+export function getBodyMetrics(): BodyMetrics {
+  try {
+    const raw = localStorage.getItem(BODY_METRICS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<BodyMetrics>;
+      return {
+        heightCm: Number(parsed.heightCm) > 0 ? Number(parsed.heightCm) : 165,
+        weightKg: Number(parsed.weightKg) > 0 ? Number(parsed.weightKg) : 55,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { heightCm: 165, weightKg: 55 };
+}
+
+export function saveBodyMetrics(metrics: BodyMetrics): BodyMetrics {
+  const clean: BodyMetrics = {
+    heightCm: Math.max(50, Math.min(250, Number(metrics.heightCm) || 165)),
+    weightKg: Math.max(20, Math.min(250, Number(metrics.weightKg) || 55)),
+  };
+  try {
+    localStorage.setItem(BODY_METRICS_KEY, JSON.stringify(clean));
+  } catch {
+    // ignore
+  }
+  return clean;
+}
+
 export interface LocalHealthLog {
   id: string;
   activity: string;
   hours: number;
   weightKg: number;
   calories: number;
-  steps: number;
+  steps?: number;
+  distanceKm?: number;
+  durationMinutes?: number;
   heartRate: number | null;
   systolic: number | null;
   diastolic: number | null;
   createdAt: string;
   syncedFromWallet?: boolean;
+  walletEntryId?: string;
 }
 
 const HEALTH_LOGS_KEY = 'eco_health_logs_v1';
@@ -668,4 +707,74 @@ export function removeHealthLog(id: string): LocalHealthLog[] {
     // ignore
   }
   return next;
+}
+
+export function estimateActiveTravelCalories(
+  distanceKm: number,
+  durationMinutes?: number,
+  weightKg?: number,
+): { calories: number; usedMinutes: number; met: number; modeName: string } {
+  const w = weightKg && weightKg > 0 ? weightKg : getBodyMetrics().weightKg;
+  // Nếu không nhập phút, ước tính tốc độ đi bộ/đạp xe trung bình ~6 km/h (10 phút/km)
+  const usedMinutes =
+    durationMinutes && durationMinutes > 0
+      ? durationMinutes
+      : Math.max(1, Math.round(distanceKm * 10));
+  const hours = usedMinutes / 60;
+  const speedKmh = hours > 0 ? distanceKm / hours : 5;
+
+  let met = 3.8;
+  let modeName = 'Đi bộ / Đạp xe';
+  if (speedKmh <= 4.5) {
+    met = 3.0;
+    modeName = 'Đi bộ thư giãn';
+  } else if (speedKmh <= 6.8) {
+    met = 3.8;
+    modeName = 'Đi bộ nhanh';
+  } else if (speedKmh <= 10.5) {
+    met = 5.5;
+    modeName = 'Đi bộ tốc độ cao / Chạy nhẹ';
+  } else {
+    met = 6.5;
+    modeName = 'Đạp xe';
+  }
+
+  const calories = met * w * hours;
+  return { calories, usedMinutes, met, modeName };
+}
+
+export function syncTravelCaloriesToHealth(params: {
+  distanceKm: number;
+  durationMinutes?: number;
+  walletEntryId?: string;
+}): { calories: number; usedMinutes: number; modeName: string } {
+  const weightKg = getBodyMetrics().weightKg;
+  const est = estimateActiveTravelCalories(
+    params.distanceKm,
+    params.durationMinutes,
+    weightKg,
+  );
+  addHealthLog({
+    activity: `${est.modeName} (${params.distanceKm}km · ${est.usedMinutes} phút)`,
+    hours: est.usedMinutes / 60,
+    weightKg,
+    calories: est.calories,
+    distanceKm: params.distanceKm,
+    durationMinutes: est.usedMinutes,
+    heartRate: null,
+    systolic: null,
+    diastolic: null,
+    syncedFromWallet: true,
+    walletEntryId: params.walletEntryId,
+  });
+  return est;
+}
+
+export function removeSyncedHealthLogByWalletEntry(walletEntryId: string): void {
+  const next = getHealthLogs().filter((l) => l.walletEntryId !== walletEntryId);
+  try {
+    localStorage.setItem(HEALTH_LOGS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
 }
