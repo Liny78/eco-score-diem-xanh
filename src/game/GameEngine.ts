@@ -138,6 +138,9 @@ interface GameEvent {
 export const TYCOON_TAP_TIME = 10;
 export const SKUNK_HITS_NEEDED = 3;
 
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const LAST_TYCOON_STORAGE_KEY = 'eco_last_tycoon_at';
+
 const TABLE_POSITIONS = [
   { x: 105, y: 245 },
   { x: 265, y: 245 },
@@ -217,13 +220,38 @@ export class GameEngine {
     this.cb.onEvent?.('thief');
   }
 
+  private canSpawnTycoon(): boolean {
+    try {
+      const raw = localStorage.getItem(LAST_TYCOON_STORAGE_KEY);
+      if (!raw) return true;
+      const last = Number(raw);
+      if (!Number.isFinite(last)) return true;
+      return Date.now() - last >= SEVEN_DAYS_MS;
+    } catch {
+      return true;
+    }
+  }
+
+  private markTycoonSpawned() {
+    try {
+      localStorage.setItem(LAST_TYCOON_STORAGE_KEY, String(Date.now()));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   private spawnRandomEvent() {
     if (this.activeEvent) return;
     const roll = Math.random();
-    const kind: EventKind = roll < 0.48 ? 'tycoon' : 'skunk';
-    if (kind === 'tycoon') {
+
+    if (roll < 0.48) {
+      if (!this.canSpawnTycoon()) {
+        this.eventCooldown = 14 + Math.random() * 10;
+        return;
+      }
+      this.markTycoonSpawned();
       this.activeEvent = {
-        kind,
+        kind: 'tycoon',
         x: -50,
         y: 240,
         timer: 0,
@@ -235,21 +263,23 @@ export class GameEngine {
         direction: 1,
         targetXSafe: 320,
       };
-    } else {
-      this.activeEvent = {
-        kind,
-        x: -40,
-        y: 260,
-        timer: 0,
-        taps: 0,
-        hits: SKUNK_HITS_NEEDED,
-        speed: 60,
-        fleeing: false,
-        sparkleTimer: 0,
-        direction: 1,
-      };
+      this.cb.onEvent?.('tycoon');
+      return;
     }
-    this.cb.onEvent?.(kind);
+
+    this.activeEvent = {
+      kind: 'skunk',
+      x: -40,
+      y: 260,
+      timer: 0,
+      taps: 0,
+      hits: SKUNK_HITS_NEEDED,
+      speed: 60,
+      fleeing: false,
+      sparkleTimer: 0,
+      direction: 1,
+    };
+    this.cb.onEvent?.('skunk');
   }
 
   handleTap(x: number, y: number): { kind: EventKind; hit: boolean } | null {
@@ -707,11 +737,9 @@ export class GameEngine {
 
   private drawBackground(decorLevel: number, gameLevel: number) {
     const ctx = this.ctx!;
-    // Wall color evolves subtly at high restaurant levels
     ctx.fillStyle = gameLevel >= 30 ? '#F9EDD6' : gameLevel >= 15 ? '#F7E9CE' : '#F5E6C8';
     ctx.fillRect(0, 0, CANVAS_W, 200);
 
-    // Wall wainscoting wood trim (decorLevel >= 2)
     if (decorLevel >= 2) {
       ctx.fillStyle = '#E6CFA7';
       ctx.fillRect(0, 145, CANVAS_W, 55);
@@ -720,7 +748,6 @@ export class GameEngine {
       ctx.strokeRect(0, 145, CANVAS_W, 55);
     }
 
-    // Floor
     ctx.fillStyle = decorLevel >= 6 ? '#D49A52' : '#DCA75E';
     ctx.fillRect(0, 200, CANVAS_W, CANVAS_H - 200);
     ctx.strokeStyle = '#C78F49';
@@ -732,7 +759,6 @@ export class GameEngine {
       ctx.stroke();
     }
 
-    // Bamboo wall screen (left)
     ctx.fillStyle = '#B8CE8A';
     ctx.strokeStyle = '#4A3F35';
     ctx.lineWidth = 1.5;
@@ -742,7 +768,6 @@ export class GameEngine {
       ctx.strokeRect(18 + i * 14, 42, 7, 115);
     }
 
-    // Red & Gold Lanterns (multiply with decorLevel)
     const lanternPositions = [70, 155, 485, 555];
     const activeLanterns = Math.min(lanternPositions.length, 1 + Math.floor(decorLevel / 2));
     for (let i = 0; i < activeLanterns; i++) {
@@ -758,7 +783,6 @@ export class GameEngine {
       ctx.ellipse(lx, 43, 18, 14, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      // Tassel
       ctx.strokeStyle = '#D99B26';
       ctx.beginPath();
       ctx.moveTo(lx, 57);
@@ -766,14 +790,12 @@ export class GameEngine {
       ctx.stroke();
     }
 
-    // Framed Vietnamese Paintings & Scrolls (decorLevel >= 3)
     if (decorLevel >= 3) {
       ctx.fillStyle = '#FFF9EC';
       ctx.strokeStyle = '#6E4726';
       ctx.lineWidth = 2.5;
       ctx.fillRect(185, 62, 54, 68);
       ctx.strokeRect(185, 62, 54, 68);
-      // Lotus painting inside
       ctx.fillStyle = '#7FB069';
       ctx.beginPath();
       ctx.ellipse(212, 112, 16, 5, 0, 0, Math.PI * 2);
@@ -790,7 +812,6 @@ export class GameEngine {
       ctx.lineWidth = 2.5;
       ctx.fillRect(380, 62, 54, 68);
       ctx.strokeRect(380, 62, 54, 68);
-      // Sun & mountain inside
       ctx.fillStyle = '#F5C97B';
       ctx.beginPath();
       ctx.arc(415, 82, 8, 0, Math.PI * 2);
@@ -804,7 +825,6 @@ export class GameEngine {
       ctx.fill();
     }
 
-    // Potted Indoor Plants (decorLevel >= 4)
     if (decorLevel >= 4) {
       this.drawPottedPlant(28, 178);
     }
@@ -815,7 +835,6 @@ export class GameEngine {
       this.drawPottedPlant(28, 385);
     }
 
-    // Main Wooden Signboard (upgrades with level)
     ctx.fillStyle = gameLevel >= 25 ? '#6B3E1D' : '#8B5A2B';
     ctx.fillRect(205, 12, 230, 40);
     ctx.strokeStyle = gameLevel >= 25 ? '#FFD700' : '#4A3F35';
@@ -831,7 +850,6 @@ export class GameEngine {
     const ctx = this.ctx!;
     ctx.strokeStyle = '#4A3F35';
     ctx.lineWidth = 2;
-    // Leaves
     ctx.fillStyle = '#7FB069';
     ctx.beginPath();
     ctx.ellipse(x - 8, y - 22, 6, 14, -0.4, 0, Math.PI * 2);
@@ -839,7 +857,6 @@ export class GameEngine {
     ctx.ellipse(x, y - 26, 6, 16, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    // Ceramic pot
     ctx.fillStyle = '#D97B48';
     ctx.beginPath();
     ctx.moveTo(x - 12, y - 12);
@@ -859,7 +876,6 @@ export class GameEngine {
     ctx.fillRect(445, 155, 95, 55);
     ctx.strokeRect(445, 155, 95, 55);
 
-    // Tip jar
     const jarX = 560;
     ctx.fillStyle = 'rgba(223,240,245,0.9)';
     ctx.beginPath();
@@ -875,7 +891,6 @@ export class GameEngine {
       ctx.stroke();
     }
 
-    // Menu stand & condiments on counter
     ctx.fillStyle = '#FFF3DC';
     ctx.beginPath();
     ctx.arc(462, 150, 9, 0, Math.PI * 2);
@@ -893,7 +908,6 @@ export class GameEngine {
       ctx.strokeRect(503, 135, 18, 18);
     }
     if (level >= 7) {
-      // Lucky Maneki-neko / Golden Toad on counter
       ctx.fillStyle = '#FFD700';
       ctx.beginPath();
       ctx.arc(530, 144, 8, 0, Math.PI * 2);
@@ -910,7 +924,6 @@ export class GameEngine {
     ctx.fillRect(575, 85, 65, 125);
     ctx.strokeRect(575, 85, 65, 125);
 
-    // Shelf with spice jars (level >= 3)
     if (level >= 3) {
       ctx.fillStyle = '#8B5A2B';
       ctx.fillRect(580, 108, 55, 5);
@@ -922,7 +935,6 @@ export class GameEngine {
       ctx.fillRect(609, 97, 8, 11);
     }
 
-    // Stove & Broth Pot
     ctx.fillStyle = '#6E5C4A';
     ctx.fillRect(585, 178, 50, 30);
     ctx.strokeRect(585, 178, 50, 30);
@@ -932,7 +944,6 @@ export class GameEngine {
     ctx.fill();
     ctx.stroke();
 
-    // Bear Head Chef
     ctx.fillStyle = '#C08A4A';
     ctx.beginPath();
     ctx.arc(600, 150, 12, 0, Math.PI * 2);
@@ -976,7 +987,6 @@ export class GameEngine {
       ctx.lineTo(tp.x + 4, tp.y + 36);
       ctx.stroke();
 
-      // Tablecloth & chopstick holder as tablesLevel grows
       if (level >= 2) {
         ctx.fillStyle = level >= 9 ? '#7FB069' : '#E86A5B';
         ctx.beginPath();
@@ -984,7 +994,6 @@ export class GameEngine {
         ctx.fill();
       }
       if (level >= 4) {
-        // Small chopstick cup on table edge
         ctx.fillStyle = '#FFF3DC';
         ctx.fillRect(tp.x + 20, tp.y - 10, 6, 8);
         ctx.strokeRect(tp.x + 20, tp.y - 10, 6, 8);
@@ -999,7 +1008,6 @@ export class GameEngine {
     ctx.lineWidth = 2;
 
     if (staff.includes('cashier')) {
-      // Cat cashier behind counter
       ctx.fillStyle = '#F5C97B';
       ctx.beginPath();
       ctx.arc(475, 143, 10, 0, Math.PI * 2);
@@ -1007,7 +1015,6 @@ export class GameEngine {
       ctx.stroke();
     }
     if (staff.includes('waiter')) {
-      // Bunny waiter near middle aisle
       const bob = Math.sin(performance.now() / 180) * 2;
       ctx.fillStyle = '#FFF9EC';
       ctx.beginPath();
@@ -1016,7 +1023,6 @@ export class GameEngine {
       ctx.stroke();
     }
     if (staff.includes('cleaner')) {
-      // Hedgehog cleaner near floor corner
       ctx.fillStyle = '#B08B5B';
       ctx.beginPath();
       ctx.arc(595, 395, 10, 0, Math.PI * 2);
@@ -1024,7 +1030,6 @@ export class GameEngine {
       ctx.stroke();
     }
     if (staff.includes('bard')) {
-      // Sparrow musician on bamboo stool
       ctx.fillStyle = '#7BA8C9';
       ctx.beginPath();
       ctx.arc(62, 192, 9, 0, Math.PI * 2);
@@ -1162,13 +1167,11 @@ export class GameEngine {
     const x = coin.x;
     const y = coin.y;
 
-    // Ground shadow
     ctx.fillStyle = 'rgba(74, 63, 53, 0.2)';
     ctx.beginPath();
     ctx.ellipse(x, y + 1, 11 * scale, 3 * scale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Green bamboo stalk (Tre Xanh)
     ctx.save();
     ctx.translate(x, y - 11 * scale);
     ctx.rotate(-0.18);
@@ -1183,11 +1186,9 @@ export class GameEngine {
     ctx.fill();
     ctx.stroke();
 
-    // Inner highlight
     ctx.fillStyle = '#A7D58A';
     ctx.fillRect(-w / 2 + 1.5 * scale, -h / 2 + 1.5 * scale, 2.5 * scale, h - 3 * scale);
 
-    // Bamboo nodes
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(-w / 2 - 1 * scale, -3 * scale);
@@ -1196,7 +1197,6 @@ export class GameEngine {
     ctx.lineTo(w / 2 + 1 * scale, 5 * scale);
     ctx.stroke();
 
-    // Bamboo leaf
     ctx.fillStyle = '#689F38';
     ctx.beginPath();
     ctx.ellipse(w / 2 + 5 * scale, -5 * scale, 6 * scale, 2.5 * scale, -0.45, 0, Math.PI * 2);
@@ -1205,7 +1205,6 @@ export class GameEngine {
 
     ctx.restore();
 
-    // Value label
     ctx.font = `bold ${Math.round(10 * scale)}px "Quicksand", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
