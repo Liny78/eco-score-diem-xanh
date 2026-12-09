@@ -73,12 +73,22 @@ export default function AssistantPage() {
         .order('created_at', { ascending: true })
         .limit(50);
       if (data && data.length > 0) {
+        const first = data[0];
+        if (first.role === 'assistant' && first.content.includes('Ví Xanh')) {
+          const updatedContent = first.content.replace(/Ví Xanh/g, 'Ví Xám');
+          first.content = updatedContent;
+          supabase
+            .from('chat_messages')
+            .update({ content: updatedContent })
+            .eq('id', first.id)
+            .then();
+        }
         setMessages(data);
         return;
       }
       const greeting: Omit<ChatMsg, 'id'> = {
         role: 'assistant',
-        content: `Xin chào! Mình là Chuyên gia AI Môi trường của Eco Score 🌱\nHiện Ví Xanh của bạn đang ở ${profile.co2Today.toFixed(
+        content: `Xin chào! Mình là Chuyên gia AI Môi trường của Eco Score 🌱\nHiện Ví Xám của bạn đang ở ${profile.co2Today.toFixed(
           2,
         )}/${DAILY_LIMIT_KG}kg CO2 hôm nay. Bạn có thể hỏi bất kỳ vấn đề nào về khí hậu, hệ số phát thải, phân loại rác hay Luật Bảo vệ Môi trường — mình sẽ tra cứu và đính kèm nguồn minh chứng cụ thể!`,
       };
