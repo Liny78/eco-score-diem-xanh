@@ -58,7 +58,7 @@ const PROJECT_IDEAS = [
 ];
 
 export default function AssistantPage() {
-  const { profile } = useEco();
+  const { profile, account } = useEco();
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
   const [thinking, setThinking] = useState(false);
@@ -66,29 +66,23 @@ export default function AssistantPage() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    let cancelled = false;
     const load = async () => {
       const { data } = await supabase
         .from('chat_messages')
         .select('*')
+        .eq('uid', account.uid)
         .order('created_at', { ascending: true })
         .limit(50);
+      if (cancelled) return;
       if (data && data.length > 0) {
-        const first = data[0];
-        if (first.role === 'assistant' && first.content.includes('Ví Xanh')) {
-          const updatedContent = first.content.replace(/Ví Xanh/g, 'Ví Xám');
-          first.content = updatedContent;
-          supabase
-            .from('chat_messages')
-            .update({ content: updatedContent })
-            .eq('id', first.id)
-            .then();
-        }
         setMessages(data);
         return;
       }
-      const greeting: Omit<ChatMsg, 'id'> = {
+      const greeting = {
+        uid: account.uid,
         role: 'assistant',
-        content: `Xin chào! Mình là Chuyên gia AI Môi trường của Eco Score 🌱\nHiện Ví Xám của bạn đang ở ${profile.co2Today.toFixed(
+        content: `Xin chào ${account.nickname}! Mình là Chuyên gia AI Môi trường của Eco Score 🌱\nHiện Ví Xám của bạn đang ở ${profile.co2Today.toFixed(
           2,
         )}/${DAILY_LIMIT_KG}kg CO2 hôm nay. Bạn có thể hỏi bất kỳ vấn đề nào về khí hậu, hệ số phát thải, phân loại rác hay Luật Bảo vệ Môi trường — mình sẽ tra cứu và đính kèm nguồn minh chứng cụ thể!`,
       };
@@ -96,15 +90,19 @@ export default function AssistantPage() {
         .from('chat_messages')
         .insert(greeting)
         .select();
+      if (cancelled) return;
       if (!error && inserted) {
         setMessages(inserted);
       } else {
-        setMessages([{ id: 'welcome', ...greeting }]);
+        setMessages([{ id: 'welcome', role: 'assistant', content: greeting.content }]);
       }
     };
     load();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [account.uid]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -119,7 +117,7 @@ export default function AssistantPage() {
     const tempUserId = `u-${Date.now()}`;
     const { data: userMsg, error: userErr } = await supabase
       .from('chat_messages')
-      .insert({ role: 'user', content: text })
+      .insert({ uid: account.uid, role: 'user', content: text })
       .select();
 
     if (!userErr && userMsg) {
@@ -156,7 +154,7 @@ export default function AssistantPage() {
       const storedContent = serializeContent(data.reply, data.sources);
       const { data: botMsg, error: botErr } = await supabase
         .from('chat_messages')
-        .insert({ role: 'assistant', content: storedContent })
+        .insert({ uid: account.uid, role: 'assistant', content: storedContent })
         .select();
 
       if (!botErr && botMsg) {
