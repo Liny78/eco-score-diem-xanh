@@ -37,6 +37,15 @@ export interface PublicRelationBadge {
   streakDays: number;
 }
 
+export interface FriendConnection {
+  id: string;
+  userA: string;
+  userB: string;
+  requesterUid: string;
+  status: 'pending' | 'active';
+  partner?: PublicPlayerSummary;
+}
+
 export interface CompanionBond {
   id: string;
   userA: string;
@@ -80,48 +89,41 @@ export const RELATION_ORDER: Exclude<RelationType, 'none'>[] = [
 
 export const RELATION_META: Record<
   Exclude<RelationType, 'none'>,
-  { label: string; emoji: string; minDays: number; badgeBg: string }
+  { label: string; emoji: string; badgeBg: string }
 > = {
   companion: {
     label: 'Bạn Đồng Hành',
     emoji: '🌱',
-    minDays: 1,
     badgeBg: 'bg-[#D9F0C5] text-[#2F5D24]',
   },
   bestie: {
     label: 'Bạn Thân Xanh',
     emoji: '🤝',
-    minDays: 3,
     badgeBg: 'bg-[#D9E8F5] text-[#264B6E]',
   },
   brother: {
     label: 'Anh Em',
     emoji: '🤜',
-    minDays: 3,
     badgeBg: 'bg-[#E2ECFA] text-[#1E4273]',
   },
   sister: {
     label: 'Chị Em',
     emoji: '🌸',
-    minDays: 3,
     badgeBg: 'bg-[#FCE4EC] text-[#88284B]',
   },
   family: {
     label: 'Gia Đình',
     emoji: '🏡',
-    minDays: 5,
     badgeBg: 'bg-[#FFF0CC] text-[#7A5214]',
   },
   soulmate: {
     label: 'Tri Kỉ',
     emoji: '✨',
-    minDays: 7,
     badgeBg: 'bg-[#EFE3FF] text-[#4C2B7A]',
   },
   love: {
     label: 'Set Love',
     emoji: '❤️',
-    minDays: 7,
     badgeBg: 'bg-[#FAD2D8] text-[#8C2638]',
   },
 };
@@ -293,7 +295,8 @@ export async function connectEmailAccount(
         .maybeSingle();
 
       if (existing) {
-        const merged: PlayerAccount = {
+        // Nạp đúng dữ liệu của tài khoản đã khôi phục, không trộn từ acc tạm trước đó
+        const restored: PlayerAccount = {
           uid: existing.uid,
           authUserId: user.id,
           emailMasked: maskEmail(cleanEmail),
@@ -301,20 +304,20 @@ export async function connectEmailAccount(
           avatarId: existing.avatar_id || 'non_la',
           frameId: existing.frame_id || 'bamboo',
           titleId: existing.title_id || 'rookie',
-          bio: existing.bio || current.bio,
-          greenPoints: Math.max(current.greenPoints, existing.green_points ?? 0),
-          greenDays: Math.max(current.greenDays, existing.green_days ?? 0),
-          lastSettledDay: existing.last_settled_day || current.lastSettledDay,
-          gameLevel: Math.max(current.gameLevel, existing.game_level ?? 1),
-          gameCoins: Math.max(current.gameCoins, existing.game_coins ?? 20),
-          gameStars: Math.max(current.gameStars, existing.game_stars ?? 0),
-          friends: Array.from(new Set([...(existing.friends ?? []), ...current.friends])),
+          bio: existing.bio || 'Sống xanh mỗi ngày, mở quán thật vui!',
+          greenPoints: existing.green_points ?? 0,
+          greenDays: existing.green_days ?? 0,
+          lastSettledDay: existing.last_settled_day || today(),
+          gameLevel: existing.game_level ?? 1,
+          gameCoins: existing.game_coins ?? 20,
+          gameStars: existing.game_stars ?? 0,
+          friends: Array.isArray(existing.friends) ? existing.friends : [],
         };
-        saveLocalAccount(merged);
+        saveLocalAccount(restored);
         return {
           ok: true,
-          message: `Đã khôi phục tài khoản ${merged.nickname} (UID: ${merged.uid})!`,
-          account: merged,
+          message: `Đã khôi phục tài khoản ${restored.nickname} (UID: ${restored.uid})!`,
+          account: restored,
           restoredGame: existing.game_data as GameStateData | undefined,
         };
       }
@@ -437,7 +440,7 @@ export async function fetchPlayerByUid(uid: string): Promise<PublicPlayerSummary
           });
       }
     } catch {
-      // ignore relation fetch error
+      // ignore
     }
 
     return {
@@ -496,11 +499,131 @@ export async function fetchLeaderboard(
   }
 }
 
-// ---------- Companion Streaks & 2-Way Relations ----------
 function sortPair(uid1: string, uid2: string): [string, string] {
   return uid1 < uid2 ? [uid1, uid2] : [uid2, uid1];
 }
 
+async function fetchProfilesMap(uids: string[]): Promise> {
+  const map = new Map<string, PublicPlayerSummary>();
+  if (uids.length === 0) return map;
+  const { data } = await supabase
+    .from('player_profiles')
+    .select(
+      'uid, nickname, avatar_id, frame_id, title_id, bio, green_points, green_days, game_level, game_coins, game_stars',
+    )
+    .in('uid', uids);
+  for (const p of data ?? []) {
+    map.set(p.uid, {
+      uid: p.uid,
+      nickname: p.nickname,
+      avatarId: p.avatar_id || 'non_la',
+      frameId: p.frame_id || 'bamboo',
+      titleId: p.title_id || 'rookie',
+      bio: p.bio || '',
+      greenPoints: p.green_points ?? 0,
+      greenDays: p.green_days ?? 0,
+      gameLevel: p.game_level ?? 1,
+      gameCoins: p.game_coins ?? 0,
+      gameStars: p.game_stars ?? 0,
+    });
+  }
+  return map;
+}
+
+// =========================================================================
+// TẦNG 1: KẾT BẠN THƯỜNG (Chỉ xem hồ sơ & đua BXH, KHÔNG giữ chuỗi)
+// =========================================================================
+export async function fetchFriendConnections(myUid: string): Promise<FriendConnection[]> {
+  try {
+    const { data, error } = await supabase
+      .from('friend_connections')
+      .select('*')
+      .or(`user_a.eq.${myUid},user_b.eq.${myUid}`);
+    if (error || !data) return [];
+
+    const partnerUids = data.map((row) => (row.user_a === myUid ? row.user_b : row.user_a));
+    const partnerMap = await fetchProfilesMap(partnerUids);
+
+    return data.map((r) => {
+      const partnerUid = r.user_a === myUid ? r.user_b : r.user_a;
+      return {
+        id: r.id,
+        userA: r.user_a,
+        userB: r.user_b,
+        requesterUid: r.requester_uid,
+        status: r.status as 'pending' | 'active',
+        partner: partnerMap.get(partnerUid),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function sendFriendInvite(
+  myUid: string,
+  targetUid: string,
+): Promise<{ ok: boolean; message: string }> {
+  const clean = targetUid.trim();
+  if (!/^\d{8}$/.test(clean)) {
+    return { ok: false, message: 'UID cần đúng 8 chữ số nhé!' };
+  }
+  if (clean === myUid) {
+    return { ok: false, message: 'Không thể tự kết bạn với chính mình!' };
+  }
+
+  const target = await fetchPlayerByUid(clean);
+  if (!target) {
+    return { ok: false, message: 'Không tìm thấy người chơi có UID này!' };
+  }
+
+  const [userA, userB] = sortPair(myUid, clean);
+  const { data: existing } = await supabase
+    .from('friend_connections')
+    .select('*')
+    .eq('user_a', userA)
+    .eq('user_b', userB)
+    .maybeSingle();
+
+  if (existing) {
+    if (existing.status === 'active') {
+      return { ok: false, message: `Bạn và ${target.nickname} đã là bạn bè rồi!` };
+    }
+    return { ok: false, message: 'Đã có lời mời kết bạn đang chờ xác nhận!' };
+  }
+
+  const { error } = await supabase.from('friend_connections').insert({
+    user_a: userA,
+    user_b: userB,
+    requester_uid: myUid,
+    status: 'pending',
+  });
+
+  if (error) {
+    return { ok: false, message: `Lỗi kết bạn: ${error.message}` };
+  }
+  return { ok: true, message: `Đã gửi lời mời kết bạn tới ${target.nickname}!` };
+}
+
+export async function respondFriendInvite(
+  id: string,
+  accept: boolean,
+): Promise<{ ok: boolean; message: string }> {
+  if (!accept) {
+    await supabase.from('friend_connections').delete().eq('id', id);
+    return { ok: true, message: 'Đã từ chối / hủy lời mời kết bạn.' };
+  }
+  const { error } = await supabase
+    .from('friend_connections')
+    .update({ status: 'active', updated_at: new Date().toISOString() })
+    .eq('id', id);
+  if (error) return { ok: false, message: 'Có lỗi xảy ra, thử lại nhé!' };
+  return { ok: true, message: 'Hai bạn đã trở thành bạn bè!' };
+}
+
+// =========================================================================
+// TẦNG 2: SET TRI KỈ (Phải set & 2 bên đồng ý MỚI giữ chuỗi & mang danh hiệu)
+// =========================================================================
 export async function fetchCompanionBonds(myUid: string): Promise<CompanionBond[]> {
   try {
     const { data, error } = await supabase
@@ -510,30 +633,7 @@ export async function fetchCompanionBonds(myUid: string): Promise<CompanionBond[
     if (error || !data) return [];
 
     const partnerUids = data.map((row) => (row.user_a === myUid ? row.user_b : row.user_a));
-    const partnerMap = new Map<string, PublicPlayerSummary>();
-    if (partnerUids.length > 0) {
-      const { data: profiles } = await supabase
-        .from('player_profiles')
-        .select(
-          'uid, nickname, avatar_id, frame_id, title_id, bio, green_points, green_days, game_level, game_coins, game_stars',
-        )
-        .in('uid', partnerUids);
-      for (const p of profiles ?? []) {
-        partnerMap.set(p.uid, {
-          uid: p.uid,
-          nickname: p.nickname,
-          avatarId: p.avatar_id || 'non_la',
-          frameId: p.frame_id || 'bamboo',
-          titleId: p.title_id || 'rookie',
-          bio: p.bio || '',
-          greenPoints: p.green_points ?? 0,
-          greenDays: p.green_days ?? 0,
-          gameLevel: p.game_level ?? 1,
-          gameCoins: p.game_coins ?? 0,
-          gameStars: p.game_stars ?? 0,
-        });
-      }
-    }
+    const partnerMap = await fetchProfilesMap(partnerUids);
 
     return data.map((r) => {
       const partnerUid = r.user_a === myUid ? r.user_b : r.user_a;
@@ -547,7 +647,7 @@ export async function fetchCompanionBonds(myUid: string): Promise<CompanionBond[
         lastBothGreenDay: r.last_both_green_day ?? '',
         aGreenDay: r.a_green_day ?? '',
         bGreenDay: r.b_green_day ?? '',
-        relationType: (r.relation_type || 'none') as RelationType,
+        relationType: (r.relation_type || 'companion') as RelationType,
         pendingRelation: (r.pending_relation || 'none') as RelationType,
         relationRequester: r.relation_requester ?? null,
         partner: partnerMap.get(partnerUid),
@@ -558,16 +658,17 @@ export async function fetchCompanionBonds(myUid: string): Promise<CompanionBond[
   }
 }
 
-export async function sendCompanionInvite(
+export async function sendSoulmateInvite(
   myUid: string,
   targetUid: string,
+  relationType: Exclude<RelationType, 'none'> = 'soulmate',
 ): Promise<{ ok: boolean; message: string }> {
   const clean = targetUid.trim();
   if (!/^\d{8}$/.test(clean)) {
     return { ok: false, message: 'UID cần đúng 8 chữ số nhé!' };
   }
   if (clean === myUid) {
-    return { ok: false, message: 'Không thể tự gửi lời mời cho chính mình!' };
+    return { ok: false, message: 'Không thể tự Set Tri kỉ với chính mình!' };
   }
 
   const target = await fetchPlayerByUid(clean);
@@ -585,23 +686,28 @@ export async function sendCompanionInvite(
 
   if (existing) {
     if (existing.status === 'active') {
-      return { ok: false, message: `Bạn và ${target.nickname} đang đồng hành cùng nhau rồi!` };
+      return { ok: false, message: `Bạn và ${target.nickname} đã Set Tri kỉ cùng nhau rồi!` };
     }
-    return { ok: false, message: 'Đã có lời mời đang chờ xác nhận giữa hai bạn!' };
+    return { ok: false, message: 'Đã có lời mời Set Tri kỉ đang chờ xác nhận!' };
   }
 
+  const meta = RELATION_META[relationType];
   const { error } = await supabase.from('companion_bonds').insert({
     user_a: userA,
     user_b: userB,
     requester_uid: myUid,
     status: 'pending',
     streak_days: 0,
+    relation_type: relationType,
   });
 
   if (error) {
-    return { ok: false, message: 'Không gửi được lời mời, thử lại sau nhé!' };
+    return { ok: false, message: `Lỗi gửi lời mời: ${error.message}` };
   }
-  return { ok: true, message: `Đã gửi lời mời Chuỗi Đồng Hành tới ${target.nickname}!` };
+  return {
+    ok: true,
+    message: `Đã gửi lời mời Set ${meta.emoji} ${meta.label} tới ${target.nickname}!`,
+  };
 }
 
 export async function respondCompanionInvite(
@@ -610,14 +716,14 @@ export async function respondCompanionInvite(
 ): Promise<{ ok: boolean; message: string }> {
   if (!accept) {
     await supabase.from('companion_bonds').delete().eq('id', bondId);
-    return { ok: true, message: 'Đã từ chối lời mời.' };
+    return { ok: true, message: 'Đã từ chối / hủy lời mời Tri kỉ.' };
   }
   const { error } = await supabase
     .from('companion_bonds')
     .update({ status: 'active', updated_at: new Date().toISOString() })
     .eq('id', bondId);
   if (error) return { ok: false, message: 'Có lỗi xảy ra, thử lại nhé!' };
-  return { ok: true, message: 'Đã đồng ý! Chuỗi Đồng Hành chính thức bắt đầu!' };
+  return { ok: true, message: 'Đã xác nhận Tri kỉ! Bắt đầu giữ chuỗi sống xanh cùng nhau!' };
 }
 
 export async function requestSetRelation(
@@ -625,16 +731,10 @@ export async function requestSetRelation(
   myUid: string,
   relation: Exclude<RelationType, 'none'>,
 ): Promise<{ ok: boolean; message: string }> {
-  const meta = RELATION_META[relation];
-  if (bond.streakDays < meta.minDays) {
-    return {
-      ok: false,
-      message: `Cần đạt chuỗi ${meta.minDays} ngày đồng hành mới mở khóa ${meta.label}!`,
-    };
-  }
   if (bond.pendingRelation !== 'none') {
-    return { ok: false, message: 'Đang có một yêu cầu Set Quan Hệ chờ xác nhận!' };
+    return { ok: false, message: 'Đang có một yêu cầu đổi danh hiệu chờ xác nhận!' };
   }
+  const meta = RELATION_META[relation];
   const { error } = await supabase
     .from('companion_bonds')
     .update({
@@ -644,7 +744,7 @@ export async function requestSetRelation(
     })
     .eq('id', bond.id);
   if (error) return { ok: false, message: 'Không gửi được yêu cầu!' };
-  return { ok: true, message: `Đã gửi lời mời ${meta.emoji} ${meta.label}, chờ đối phương đồng ý!` };
+  return { ok: true, message: `Đã gửi lời mời đổi sang ${meta.emoji} ${meta.label}!` };
 }
 
 export async function respondSetRelation(
@@ -660,7 +760,7 @@ export async function respondSetRelation(
         updated_at: new Date().toISOString(),
       })
       .eq('id', bond.id);
-    return { ok: true, message: 'Đã từ chối yêu cầu quan hệ.' };
+    return { ok: true, message: 'Đã từ chối yêu cầu đổi danh hiệu.' };
   }
 
   const nextRel = bond.pendingRelation;
@@ -674,9 +774,10 @@ export async function respondSetRelation(
     })
     .eq('id', bond.id);
   if (error) return { ok: false, message: 'Có lỗi xảy ra!' };
-  return { ok: true, message: 'Chúc mừng hai bạn đã xác nhận quan hệ thành công!' };
+  return { ok: true, message: 'Đã cập nhật danh hiệu Tri kỉ thành công!' };
 }
 
+// Chỉ cộng chuỗi ngày cho những người đã Set Tri kỉ (status = 'active')
 export async function recordCompanionGreenDay(myUid: string, settledDay: string): Promise<void> {
   try {
     const { data: bonds } = await supabase
@@ -713,7 +814,7 @@ export async function recordCompanionGreenDay(myUid: string, settledDay: string)
   }
 }
 
-// ---------- Body Metrics & Local Health Logs (used by HealthPage & WalletPage) ----------
+// ---------- Body Metrics & Local Health Logs ----------
 export interface BodyMetrics {
   heightCm: number;
   weightKg: number;
