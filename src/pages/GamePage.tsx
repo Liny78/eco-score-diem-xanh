@@ -1,5 +1,17 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { Users, Menu, Coins, X, Trophy, Clock, Gift, Sparkles } from 'lucide-react';
+import {
+  Users,
+  Menu,
+  Coins,
+  X,
+  Trophy,
+  Clock,
+  Gift,
+  Sparkles,
+  Flame,
+  ArrowRight,
+  ArrowLeft,
+} from 'lucide-react';
 import { useEco } from '@/context/EcoContext';
 import { today } from '@/lib/supabase';
 import {
@@ -8,7 +20,15 @@ import {
   STAFF_TYPES,
   UPGRADES,
   getUpgradeCost,
+  getStaffSalaryCost,
+  MAX_STAFF_LEVEL,
+  SALARY_INTERVAL_MS,
+  MAX_STOVES,
+  getNextStoveCost,
+  getKitchenItemCost,
   type EventKind,
+  type RoomKind,
+  type StaffId,
 } from '@/game/GameEngine';
 import { QUESTS, questsForToday, isQuestComplete } from '@/game/quests';
 import {
@@ -27,16 +47,26 @@ import {
   playDoorBell,
 } from '@/game/sounds';
 
-type MenuTab = 'devices' | 'dishes' | 'staff';
+type MenuTab = 'devices' | 'kitchen' | 'dishes' | 'staff';
+
+function formatCountdownMs(ms: number): string {
+  const safe = Math.max(0, ms);
+  const h = Math.floor(safe / 3600000);
+  const m = Math.floor((safe % 3600000) / 60000);
+  const s = Math.floor((safe % 60000) / 1000);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
 
 export default function GamePage() {
   const { game, profile, saveGame } = useEco();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
+  const [room, setRoom] = useState<RoomKind>('dining');
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuTab, setMenuTab] = useState<MenuTab>('devices');
   const [questsOpen, setQuestsOpen] = useState(false);
   const [uncollected, setUncollected] = useState(0);
+  const [litterCount, setLitterCount] = useState(0);
   const [flashMsg, setFlashMsg] = useState<string | null>(null);
   const [eventBanner, setEventBanner] = useState<string | null>(null);
   const [quests, setQuests] = useState<QuestProgress>(() =>
@@ -52,7 +82,7 @@ export default function GamePage() {
 
   const flash = useCallback((msg: string) => {
     setFlashMsg(msg);
-    setTimeout(() => setFlashMsg(null), 1800);
+    setTimeout(() => setFlashMsg(null), 2100);
   }, []);
 
   const persistState = useCallback(
@@ -135,6 +165,7 @@ export default function GamePage() {
       getState: () => stateRef.current,
     });
     engine.onTapFeedback = (msg) => flash(msg);
+    engine.onRoomChange = (nextRoom) => setRoom(nextRoom);
     engine.attach(canvas.getContext('2d')!);
     engineRef.current = engine;
     engine.start();
@@ -153,19 +184,22 @@ export default function GamePage() {
       const result = engineRef.current?.handleTap(x, y);
       if (!result) return;
       if (result.hit) {
-        if (result.kind === 'tycoon') playCoinRain();
-        else if (result.kind === 'skunk' || result.kind === 'thief') playPoof();
+        if (result.kind === 'tycoon' || result.kind === 'coin') playCoinRain();
+        else if (result.kind === 'skunk' || result.kind === 'thief' || result.kind === 'litter')
+          playPoof();
+        else if (result.kind === 'order' || result.kind === 'room') playTing(1);
       }
     };
     canvas.addEventListener('pointerdown', onTap);
 
     const interval = setInterval(() => {
       setUncollected(engineRef.current?.countUncollected() ?? 0);
+      setLitterCount(engineRef.current?.countLitter() ?? 0);
       setQuests((q) => {
         const served = engineRef.current?.servedTotal ?? 0;
         return served > q.servedCount ? { ...q, servedCount: served } : q;
       });
-    }, 400);
+    }, 350);
 
     let lastPenaltySpawn = 0;
     const thiefTimer = setInterval(() => {
@@ -186,7 +220,14 @@ export default function GamePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const switchRoom = (next: RoomKind) => {
+    engineRef.current?.setRoom(next);
+    setRoom(next);
+    playTing(0);
+  };
+
   const handleInvite = () => {
+    if (room !== 'dining') switchRoom('dining');
     const ok = engineRef.current?.invite();
     if (ok) playDoorBell();
     else flash('Hết bàn rồi, chờ khách ăn xong hoặc nâng cấp Bàn ghế tre nhé!');
@@ -201,7 +242,7 @@ export default function GamePage() {
       const cur = stateRef.current;
       const leveled = applyGameXp({ ...cur, coins: cur.coins + total }, 5);
       persistState({ ...leveled, penalty: cur.penalty });
-      flash(`Thu hoạch ${total} Tre Xanh 🎋 + 5 XP!`);
+      flash(`Thu hoạch ${total.toLocaleString('vi')} Tre Xanh 🎋 + 5 XP!`);
     } else {
       flash('Chưa có Tre Xanh nào trên sàn.');
     }
@@ -215,7 +256,7 @@ export default function GamePage() {
       return;
     }
     if (cur.coins < cost) {
-      flash(`Cần ${cost} Tre Xanh 🎋!`);
+      flash(`Cần ${cost.toLocaleString('vi')} Tre Xanh 🎋!`);
       return;
     }
     const leveled = applyGameXp(
@@ -227,6 +268,58 @@ export default function GamePage() {
     flash(`Nâng cấp lên Lv.${currentLv + 1} (+25 XP)!`);
   };
 
+  const buyExtraStove = () => {
+    const cur = stateRef.current;
+    const count = cur.stoveCount ?? 1;
+    const cost = getNextStoveCost(count);
+    if (cost === null) {
+      flash('Đã mở tối đa 4 bếp nấu!');
+      return;
+    }
+    if (cur.coins < cost) {
+      flash(`Cần ${cost.toLocaleString('vi')} Tre Xanh 🎋 để mua bếp mới!`);
+      return;
+    }
+    const leveled = applyGameXp(
+      { ...cur, coins: cur.coins - cost, stoveCount: count + 1 },
+      35,
+    );
+    persistState({ ...leveled, penalty: cur.penalty });
+    playReward();
+    flash(`🔥 Đã mua thêm Bếp #${count + 1} (+35 XP)!`);
+  };
+
+  const upgradeKitchenItem = (kind: 'kitchenLevel' | 'fridgeLevel' | 'shelfLevel') => {
+    const cur = stateRef.current;
+    const curLv =
+      kind === 'kitchenLevel'
+        ? cur.kitchenLevel || 1
+        : kind === 'fridgeLevel'
+          ? cur.fridgeLevel ?? 0
+          : cur.shelfLevel ?? 0;
+    const cost = getKitchenItemCost(kind, curLv);
+    if (cost === null) {
+      flash('Đã đạt cấp tối đa Lv.15!');
+      return;
+    }
+    if (cur.coins < cost) {
+      flash(`Cần ${cost.toLocaleString('vi')} Tre Xanh 🎋!`);
+      return;
+    }
+    const nextLv = curLv + 1;
+    const leveled = applyGameXp(
+      { ...cur, coins: cur.coins - cost, [kind]: nextLv },
+      28,
+    );
+    persistState({ ...leveled, penalty: cur.penalty });
+    playReward();
+    flash(
+      curLv === 0
+        ? `🎉 Đã sắm mới thành công (+28 XP)!`
+        : `⬆️ Đã nâng lên Lv.${nextLv} (+28 XP)!`,
+    );
+  };
+
   const buyDish = (dishId: string, cost: number, minLevel: number) => {
     const cur = stateRef.current;
     if ((cur.level || 1) < minLevel) {
@@ -235,7 +328,7 @@ export default function GamePage() {
     }
     if (cur.unlockedDishes.includes(dishId)) return;
     if (cur.coins < cost) {
-      flash(`Cần ${cost} Tre Xanh 🎋!`);
+      flash(`Cần ${cost.toLocaleString('vi')} Tre Xanh 🎋!`);
       return;
     }
     const leveled = applyGameXp(
@@ -252,20 +345,69 @@ export default function GamePage() {
     flash('Đã mở khóa món mới (+30 XP)!');
   };
 
-  const hireStaff = (staffId: string, cost: number) => {
+  const hireStaff = (staffId: StaffId, cost: number, minLevel: number) => {
     const cur = stateRef.current;
+    if ((cur.level || 1) < minLevel) {
+      flash(`Quán cần đạt Lv.${minLevel} mới mở khóa nhân viên này!`);
+      return;
+    }
     if (cur.staff.includes(staffId)) return;
     if (cur.coins < cost) {
-      flash(`Cần ${cost} Tre Xanh 🎋!`);
+      flash(`Cần ${cost.toLocaleString('vi')} Tre Xanh 🎋!`);
       return;
     }
     const leveled = applyGameXp(
-      { ...cur, coins: cur.coins - cost, staff: [...cur.staff, staffId] },
+      {
+        ...cur,
+        coins: cur.coins - cost,
+        staff: [...cur.staff, staffId],
+        staffLevels: { ...(cur.staffLevels ?? {}), [staffId]: 1 },
+        staffNextPayAt: {
+          ...(cur.staffNextPayAt ?? {}),
+          [staffId]: Date.now() + SALARY_INTERVAL_MS,
+        },
+      },
       35,
     );
     persistState({ ...leveled, penalty: cur.penalty });
     playReward();
-    flash('Đã thuê nhân viên mới (+35 XP)!');
+    flash('Đã thuê nhân viên Lv.1 (+35 XP)! Kỳ lương sau 7 giờ.');
+  };
+
+  const payStaffSalary = (staffId: StaffId) => {
+    const cur = stateRef.current;
+    if (!cur.staff.includes(staffId)) return;
+    const curLv = cur.staffLevels?.[staffId] ?? 1;
+    const salary = getStaffSalaryCost(curLv);
+    if (salary === null) {
+      flash('Nhân viên đã đạt cấp tối đa Lv.15!');
+      return;
+    }
+    const nextPayAt = cur.staffNextPayAt?.[staffId] ?? 0;
+    if (nextPayAt > nowTs) {
+      flash(`Chưa đến kỳ lương 7h (còn ${formatCountdownMs(nextPayAt - nowTs)})!`);
+      return;
+    }
+    if (cur.coins < salary) {
+      flash(`Cần ${salary.toLocaleString('vi')} Tre Xanh 🎋 để trả lương!`);
+      return;
+    }
+    const nextLv = Math.min(MAX_STAFF_LEVEL, curLv + 1);
+    const leveled = applyGameXp(
+      {
+        ...cur,
+        coins: cur.coins - salary,
+        staffLevels: { ...(cur.staffLevels ?? {}), [staffId]: nextLv },
+        staffNextPayAt: {
+          ...(cur.staffNextPayAt ?? {}),
+          [staffId]: nextLv >= MAX_STAFF_LEVEL ? 0 : Date.now() + SALARY_INTERVAL_MS,
+        },
+      },
+      45,
+    );
+    persistState({ ...leveled, penalty: cur.penalty });
+    playReward();
+    flash(`💸 Đã trả ${salary.toLocaleString('vi')} Tre! Nhân viên thăng lên Lv.${nextLv}!`);
   };
 
   const claimQuest = (questId: string, reward: number) => {
@@ -294,10 +436,18 @@ export default function GamePage() {
   const readyQuests = QUESTS.filter(
     (def) => isQuestComplete(def, quests) && !quests.claimed.includes(def.id),
   );
+  const dueStaffCount = (game.staff || []).filter((id) => {
+    const lv = game.staffLevels?.[id] ?? 1;
+    if (lv >= MAX_STAFF_LEVEL) return false;
+    const dueAt = game.staffNextPayAt?.[id] ?? 0;
+    return dueAt > 0 && nowTs >= dueAt;
+  }).length;
+
   const questDay = quests.day || today();
   const currentLevel = game.level || 1;
   const neededXp = xpNeededForLevel(currentLevel);
-  const xpPct = currentLevel >= MAX_GAME_LEVEL ? 100 : Math.min(100, ((game.xp || 0) / neededXp) * 100);
+  const xpPct =
+    currentLevel >= MAX_GAME_LEVEL ? 100 : Math.min(100, ((game.xp || 0) / neededXp) * 100);
 
   return (
     <div className="px-3 pt-6 pb-4 space-y-3">
@@ -357,12 +507,38 @@ export default function GamePage() {
         </div>
       )}
 
+      {/* Khung cảnh Quán Ăn / Gian Bếp */}
       <div className="relative card-paper overflow-hidden p-0">
         <canvas
           ref={canvasRef}
           className="w-full h-auto block touch-none"
-          style={{ imageRendering: 'auto', cursor: 'crosshair' }}
+          style={{ imageRendering: 'auto', cursor: 'pointer' }}
         />
+
+        {/* Thanh chuyển gian phòng nhanh ngay dưới mép trên canvas */}
+        <div className="flex items-center justify-between px-2.5 py-1.5 bg-[#FFF3DC] border-t-2 border-[#4A3F35] text-xs">
+          <span className="font-bold text-[#4A3F35]">
+            {room === 'dining' ? '🏮 Không gian: Phòng Ăn' : '🔥 Không gian: Gian Bếp'}
+            {litterCount > 0 && (
+              <span className="ml-2 text-[#B05B3A]">· ♻️ Rác trên sàn: {litterCount}</span>
+            )}
+          </span>
+          {room === 'dining' ? (
+            <button
+              onClick={() => switchRoom('kitchen')}
+              className="btn-sketch bg-[#FFE08A] px-2.5 py-0.5 font-hand font-bold text-xs flex items-center gap-1"
+            >
+              Sang Gian Bếp <ArrowRight size={13} />
+            </button>
+          ) : (
+            <button
+              onClick={() => switchRoom('dining')}
+              className="btn-sketch bg-[#D9F0C5] px-2.5 py-0.5 font-hand font-bold text-xs flex items-center gap-1"
+            >
+              <ArrowLeft size={13} /> Về Phòng Ăn
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3">
@@ -387,9 +563,14 @@ export default function GamePage() {
 
       <button
         onClick={() => setMenuOpen(true)}
-        className="btn-sketch w-full bg-[#D9E8F5] font-hand text-lg font-bold py-2.5 flex items-center justify-center gap-2"
+        className="btn-sketch w-full bg-[#D9E8F5] font-hand text-lg font-bold py-2.5 flex items-center justify-center gap-2 relative"
       >
-        <Menu size={20} /> Nâng cấp & Thực đơn quán
+        <Menu size={20} /> Nâng cấp, Gian Bếp & Nhân viên
+        {dueStaffCount > 0 && (
+          <span className="absolute -top-2 -right-1 bg-[#E86A5B] text-white text-[10px] font-bold px-2 py-0.5 rounded-full border-2 border-[#4A3F35] animate-pop-in">
+            💸 {dueStaffCount} kỳ lương
+          </span>
+        )}
       </button>
 
       {/* Hướng dẫn chơi nhanh */}
@@ -399,16 +580,21 @@ export default function GamePage() {
         </p>
         <ul className="space-y-1 leading-relaxed text-[#6E5C4A]">
           <li>
-            • <strong className="text-[#4A3F35]">Mời khách:</strong> Bấm <strong>Mời Khách</strong> để đón thực khách ghé bàn gọi món.
+            • <strong className="text-[#4A3F35]">Nhận đơn & Nấu 5s:</strong> Khi chưa có Mèo Phục Vụ, hãy{' '}
+            <strong>bấm vào lời gọi đơn</strong> trên đầu khách để bếp bắt đầu nấu trong 5 giây.
           </li>
           <li>
-            • <strong className="text-[#4A3F35]">Thu hoạch tiền:</strong> Bấm <strong>Thu hoạch</strong> (hoặc chạm trực tiếp vào bó tre trên sàn) để gom <strong>Tre Xanh 🎋</strong> — tổng số tiền hiện có hiển thị ngay ở <strong>góc trên bên phải</strong>.
+            • <strong className="text-[#4A3F35]">Sang Gian Bếp (▶):</strong> Bấm mũi tên sang phải để vào{' '}
+            <strong>Gian Bếp</strong> mua thêm bếp nấu, sắm <strong>Tủ lạnh</strong> &{' '}
+            <strong>Chỗ để đồ</strong>.
           </li>
           <li>
-            • <strong className="text-[#4A3F35]">Nâng cấp quán:</strong> Bấm <strong>Nâng cấp & Thực đơn quán</strong> để dùng Tre Xanh sắm thêm bàn ghế, mở món mới và thuê nhân viên.
+            • <strong className="text-[#4A3F35]">Dọn rác tìm Tre rơi:</strong> Khách ăn xong có thể làm rơi{' '}
+            <strong>vỏ chai, giấy vụn, vỏ chuối</strong> — bấm nhặt hoặc thuê Corgi Dọn Dẹp để tìm thêm Tre rơi!
           </li>
           <li>
-            • <strong className="text-[#B05B3A]">Cảnh báo trộm đồ:</strong> Nếu <strong>Ví Xám</strong> vượt mức Carbon cho phép, <strong>kẻ trộm</strong> sẽ lẻn vào quán cuỗm mất tiền/đồ (hãy bấm liên tục vào kẻ trộm để đuổi đi!).
+            • <strong className="text-[#4A3F35]">Trả lương nhân viên (7h/lần):</strong> Cứ 7 tiếng trả lương 1 lần
+            (tính bằng nghìn Tre, gấp đôi mỗi kỳ) để nhân viên tăng cấp lên tới <strong>Lv.15</strong>.
           </li>
         </ul>
       </section>
@@ -495,26 +681,30 @@ export default function GamePage() {
         </div>
       )}
 
-      {/* Restaurant Upgrades & Menu modal */}
+      {/* Restaurant Upgrades, Kitchen, Menu & Staff modal */}
       {menuOpen && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-3">
-          <div className="card-paper bg-[#FFF9EC] w-full max-w-md max-h-[78vh] overflow-hidden flex flex-col animate-pop-in">
-            <div className="flex items-center justify-between p-3 border-b-2 border-[#4A3F35]">
-              <div className="flex gap-2">
+          <div className="card-paper bg-[#FFF9EC] w-full max-w-md max-h-[82vh] overflow-hidden flex flex-col animate-pop-in">
+            <div className="flex items-center justify-between p-3 border-b-2 border-[#4A3F35] gap-1">
+              <div className="flex gap-1.5 flex-wrap">
                 {(
                   [
-                    { id: 'devices', label: 'Nội thất (Lv.15)' },
-                    { id: 'dishes', label: 'Thực đơn (8 món)' },
-                    { id: 'staff', label: 'Nhân viên' },
+                    { id: 'devices', label: 'Phòng ăn' },
+                    { id: 'kitchen', label: 'Gian bếp' },
+                    { id: 'dishes', label: 'Thực đơn' },
+                    {
+                      id: 'staff',
+                      label: dueStaffCount > 0 ? `Nhân viên (${dueStaffCount})` : 'Nhân viên',
+                    },
                   ] as { id: MenuTab; label: string }[]
                 ).map((t) => (
                   <button
                     key={t.id}
                     onClick={() => setMenuTab(t.id)}
-                    className={`font-hand text-sm font-bold px-3 py-1.5 rounded-full border-2 border-[#4A3F35] transition-all ${
+                    className={`font-hand text-xs font-bold px-2.5 py-1.5 rounded-full border-2 border-[#4A3F35] transition-all ${
                       menuTab === t.id
                         ? 'bg-[#F5C97B] shadow-[2px_2px_0_rgba(74,63,53,0.9)]'
-                        : 'bg-[#FFF3DC] opacity-70'
+                        : 'bg-[#FFF3DC] opacity-75'
                     }`}
                   >
                     {t.label}
@@ -527,6 +717,7 @@ export default function GamePage() {
             </div>
 
             <div className="overflow-y-auto nice-scroll p-3 space-y-2.5">
+              {/* TAB 1: NỘI THẤT PHÒNG ĂN */}
               {menuTab === 'devices' &&
                 UPGRADES.map((u) => {
                   const level = (game[u.id as 'tablesLevel'] ?? 1) as number;
@@ -550,7 +741,7 @@ export default function GamePage() {
                           onClick={() => buyUpgrade(u.id, u.maxLevel, nextCost)}
                           className="btn-sketch bg-[#A7D58A] font-hand font-bold text-sm px-3 py-1.5 shrink-0"
                         >
-                          {nextCost} 🎋
+                          {nextCost.toLocaleString('vi')} 🎋
                         </button>
                       ) : (
                         <span className="text-[11px] font-bold text-[#7FB069] shrink-0">TỐI ĐA</span>
@@ -559,6 +750,123 @@ export default function GamePage() {
                   );
                 })}
 
+              {/* TAB 2: TRANG BỊ GIAN BẾP (MUA BẾP, NÂNG BẾP, MUA & NÂNG TỦ LẠNH + CHỖ ĐỂ ĐỒ) */}
+              {menuTab === 'kitchen' && (() => {
+                const stoveCount = game.stoveCount ?? 1;
+                const nextStoveCost = getNextStoveCost(stoveCount);
+                const kitchenLv = game.kitchenLevel || 1;
+                const kitchenCost = getKitchenItemCost('kitchenLevel', kitchenLv);
+                const fridgeLv = game.fridgeLevel ?? 0;
+                const fridgeCost = getKitchenItemCost('fridgeLevel', fridgeLv);
+                const shelfLv = game.shelfLevel ?? 0;
+                const shelfCost = getKitchenItemCost('shelfLevel', shelfLv);
+
+                return (
+                  <>
+                    <div className="text-sm bg-[#FFF3DC] border-2 border-[#4A3F35] rounded-xl p-3 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold flex items-center gap-1">
+                          <Flame size={15} className="text-[#E86A5B]" /> Số lượng Bếp nấu{' '}
+                          <span className="text-xs bg-[#FCE8B8] px-1.5 py-0.5 rounded border border-[#4A3F35]">
+                            {stoveCount}/{MAX_STOVES} bếp
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-[#8B7B6B] mt-0.5">
+                          Mỗi bếp nấu được 1 món cùng lúc (ban đầu có 1 bếp)
+                        </p>
+                      </div>
+                      {nextStoveCost !== null ? (
+                        <button
+                          onClick={buyExtraStove}
+                          className="btn-sketch bg-[#F5C97B] font-hand font-bold text-sm px-3 py-1.5 shrink-0"
+                        >
+                          Mua ({nextStoveCost.toLocaleString('vi')} 🎋)
+                        </button>
+                      ) : (
+                        <span className="text-[11px] font-bold text-[#7FB069] shrink-0">ĐỦ 4 BẾP</span>
+                      )}
+                    </div>
+
+                    <div className="text-sm bg-[#FFF3DC] border-2 border-[#4A3F35] rounded-xl p-3 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold">
+                          🍳 Nâng cấp Bếp nấu{' '}
+                          <span className="text-xs bg-[#FCE8B8] px-1.5 py-0.5 rounded border border-[#4A3F35]">
+                            Lv.{kitchenLv}/15
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-[#8B7B6B] mt-0.5">
+                          Giảm thời gian chế biến món ăn & +10% giá bán mỗi cấp
+                        </p>
+                      </div>
+                      {kitchenCost !== null ? (
+                        <button
+                          onClick={() => upgradeKitchenItem('kitchenLevel')}
+                          className="btn-sketch bg-[#A7D58A] font-hand font-bold text-sm px-3 py-1.5 shrink-0"
+                        >
+                          {kitchenCost.toLocaleString('vi')} 🎋
+                        </button>
+                      ) : (
+                        <span className="text-[11px] font-bold text-[#7FB069] shrink-0">TỐI ĐA</span>
+                      )}
+                    </div>
+
+                    <div className="text-sm bg-[#FFF3DC] border-2 border-[#4A3F35] rounded-xl p-3 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold">
+                          ❄️ Tủ lạnh bảo quản{' '}
+                          <span className="text-xs bg-[#D9E8F5] px-1.5 py-0.5 rounded border border-[#4A3F35]">
+                            {fridgeLv === 0 ? 'Chưa có' : `Lv.${fridgeLv}/15`}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-[#8B7B6B] mt-0.5">
+                          Giữ nguyên liệu tươi ngon, tăng +8% giá trị mỗi món ăn/cấp
+                        </p>
+                      </div>
+                      {fridgeCost !== null ? (
+                        <button
+                          onClick={() => upgradeKitchenItem('fridgeLevel')}
+                          className="btn-sketch bg-[#D9E8F5] font-hand font-bold text-sm px-3 py-1.5 shrink-0"
+                        >
+                          {fridgeLv === 0
+                            ? `Mua (${fridgeCost.toLocaleString('vi')} 🎋)`
+                            : `${fridgeCost.toLocaleString('vi')} 🎋`}
+                        </button>
+                      ) : (
+                        <span className="text-[11px] font-bold text-[#7FB069] shrink-0">TỐI ĐA</span>
+                      )}
+                    </div>
+
+                    <div className="text-sm bg-[#FFF3DC] border-2 border-[#4A3F35] rounded-xl p-3 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold">
+                          🧺 Chỗ để đồ & Kệ gia vị{' '}
+                          <span className="text-xs bg-[#D9F0C5] px-1.5 py-0.5 rounded border border-[#4A3F35]">
+                            {shelfLv === 0 ? 'Chưa có' : `Lv.${shelfLv}/15`}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-[#8B7B6B] mt-0.5">
+                          Sắp xếp gọn gàng giúp nấu nhanh hơn & tăng tỷ lệ rớt thêm Tre
+                        </p>
+                      </div>
+                      {shelfCost !== null ? (
+                        <button
+                          onClick={() => upgradeKitchenItem('shelfLevel')}
+                          className="btn-sketch bg-[#D9F0C5] font-hand font-bold text-sm px-3 py-1.5 shrink-0"
+                        >
+                          {shelfLv === 0
+                            ? `Mua (${shelfCost.toLocaleString('vi')} 🎋)`
+                            : `${shelfCost.toLocaleString('vi')} 🎋`}
+                        </button>
+                      ) : (
+                        <span className="text-[11px] font-bold text-[#7FB069] shrink-0">TỐI ĐA</span>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+
+              {/* TAB 3: THỰC ĐƠN */}
               {menuTab === 'dishes' &&
                 DISHES.map((d) => {
                   const unlocked = game.unlockedDishes.includes(d.id);
@@ -599,31 +907,88 @@ export default function GamePage() {
                   );
                 })}
 
-              {menuTab === 'staff' &&
-                STAFF_TYPES.map((s) => {
-                  const hired = game.staff.includes(s.id);
-                  return (
-                    <div
-                      key={s.id}
-                      className="text-sm bg-[#FFF3DC] border-2 border-[#4A3F35] rounded-xl p-3 flex items-center justify-between gap-2"
-                    >
-                      <div>
-                        <p className="font-bold">🐾 {s.label}</p>
-                        <p className="text-[11px] text-[#8B7B6B]">{s.desc}</p>
+              {/* TAB 4: NHÂN VIÊN (MỞ KHÓA THEO LEVEL + TRẢ LƯƠNG 7 TIẾNG GẤP ĐÔI THEO NGHÌN TRE, MAX LV.15) */}
+              {menuTab === 'staff' && (
+                <>
+                  <div className="text-[11px] bg-[#FCE8B8] border-2 border-[#4A3F35] rounded-xl p-2 text-[#4A3F35] leading-relaxed">
+                    💸 <b>Luật trả lương:</b> Cứ <b>7 giờ</b> trả lương 1 lần (khởi điểm{' '}
+                    <b>1.000 Tre</b>, mỗi kỳ gấp đôi: 1k → 2k → 4k...). Trả lương xong nhân viên
+                    tăng <b>+1 cấp</b> (tối đa <b>Lv.{MAX_STAFF_LEVEL}</b>).
+                  </div>
+                  {STAFF_TYPES.map((s) => {
+                    const hired = game.staff.includes(s.id);
+                    const levelLocked = currentLevel < s.minLevel;
+                    const staffLv = game.staffLevels?.[s.id] ?? 1;
+                    const salaryCost = getStaffSalaryCost(staffLv);
+                    const nextPayAt = game.staffNextPayAt?.[s.id] ?? 0;
+                    const isDue = hired && staffLv < MAX_STAFF_LEVEL && nextPayAt > 0 && nowTs >= nextPayAt;
+
+                    return (
+                      <div
+                        key={s.id}
+                        className="text-sm bg-[#FFF3DC] border-2 border-[#4A3F35] rounded-xl p-3 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-bold flex items-center gap-1.5 flex-wrap">
+                              <span>🐾 {s.label}</span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#E8F5DF] border border-[#4A3F35] text-[#2F5E24]">
+                                {s.zoneLabel}
+                              </span>
+                              {hired && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#FFE08A] border border-[#4A3F35]">
+                                  Lv.{staffLv}/{MAX_STAFF_LEVEL}
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-[11px] text-[#8B7B6B] mt-0.5">{s.desc}</p>
+                          </div>
+
+                          {!hired ? (
+                            levelLocked ? (
+                              <span className="text-[11px] font-bold text-[#8B7B6B] shrink-0">
+                                🔒 Quán Lv.{s.minLevel}
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => hireStaff(s.id, s.hireCost, s.minLevel)}
+                                className="btn-sketch bg-[#D9E8F5] font-hand font-bold text-sm px-3 py-1.5 shrink-0"
+                              >
+                                Thuê {s.hireCost} 🎋
+                              </button>
+                            )
+                          ) : staffLv >= MAX_STAFF_LEVEL ? (
+                            <span className="text-[11px] font-bold text-[#7FB069] shrink-0">
+                              ★ MAX Lv.15
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {hired && staffLv < MAX_STAFF_LEVEL && salaryCost !== null && (
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#D9C8A9]">
+                            <span className="text-[11px] font-bold text-[#6E5C4A]">
+                              {isDue
+                                ? '⚠️ Đã đến kỳ trả lương 7h!'
+                                : `⏳ Kỳ lương sau: ${formatCountdownMs(nextPayAt - nowTs)}`}
+                            </span>
+                            <button
+                              onClick={() => payStaffSalary(s.id)}
+                              disabled={!isDue}
+                              className={`btn-sketch font-hand font-bold text-xs px-3 py-1 shrink-0 ${
+                                isDue
+                                  ? 'bg-[#F5C97B] animate-wobble'
+                                  : 'bg-[#E6E2DA] opacity-60 cursor-not-allowed'
+                              }`}
+                            >
+                              Trả lương {salaryCost.toLocaleString('vi')} 🎋 (→ Lv.{staffLv + 1})
+                            </button>
+                          </div>
+                        )}
                       </div>
-                      {hired ? (
-                        <span className="text-[11px] font-bold text-[#7FB069] shrink-0">✓ Đang làm</span>
-                      ) : (
-                        <button
-                          onClick={() => hireStaff(s.id, s.cost)}
-                          className="btn-sketch bg-[#D9E8F5] font-hand font-bold text-sm px-3 py-1.5 shrink-0"
-                        >
-                          {s.cost} 🎋
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </>
+              )}
             </div>
           </div>
         </div>
