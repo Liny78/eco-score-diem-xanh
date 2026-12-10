@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Send, BookOpen, Lightbulb, ExternalLink, ShieldCheck } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useEco } from '@/context/EcoContext';
@@ -32,6 +32,169 @@ function parseContent(raw: string): { text: string; sources: SourceItem[] } {
   } catch {
     return { text, sources: [] };
   }
+}
+
+function renderInlineFormatting(line: string): ReactNode[] {
+  const tokens = line.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
+  return tokens.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-bold text-[#2E3B27]">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <em key={idx} className="italic text-[#4A5D3F]">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="px-1 py-0.5 rounded bg-[#FFF9EC] border border-[#4A3F35]/20 text-xs font-mono"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function parseTableRow(row: string): string[] {
+  return row
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => cell.trim());
+}
+
+function isTableSeparator(row: string): boolean {
+  const cells = parseTableRow(row);
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function FormattedChatText({ text }: { text: string }) {
+  const lines = text.split('\n');
+  const blocks: ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) {
+      blocks.push(<div key={`sp-${i}`} className="h-1.5" />);
+      i += 1;
+      continue;
+    }
+
+    if (/^[-*_]{3,}$/.test(trimmed)) {
+      blocks.push(<hr key={`hr-${i}`} className="my-2 border-[#4A3F35]/20" />);
+      i += 1;
+      continue;
+    }
+
+    // Chuyển bảng Markdown (|...|) thành các thẻ nhỏ gọn dễ đọc trên điện thoại
+    if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
+      const tableLines: string[] = [];
+      while (
+        i < lines.length &&
+        lines[i].trim().startsWith('|') &&
+        lines[i].trim().endsWith('|')
+      ) {
+        tableLines.push(lines[i].trim());
+        i += 1;
+      }
+
+      if (tableLines.length >= 2) {
+        const headers = parseTableRow(tableLines[0]);
+        const startIdx = isTableSeparator(tableLines[1]) ? 2 : 1;
+        const dataRows = tableLines.slice(startIdx).map(parseTableRow);
+
+        blocks.push(
+          <div key={`tbl-${i}`} className="my-2 space-y-2">
+            {dataRows.map((cells, rIdx) => (
+              <div
+                key={rIdx}
+                className="rounded-xl bg-[#FFF9EC] border border-[#4A3F35]/30 p-2.5 space-y-1 text-xs"
+              >
+                {cells.map((cell, cIdx) => {
+                  if (!cell || cell === '-') return null;
+                  const colName = headers[cIdx];
+                  if (colName === '#' || colName === 'STT') return null;
+                  return (
+                    <div key={cIdx} className="leading-snug">
+                      {colName && (
+                        <span className="font-bold text-[#5C7A47]">{colName}: </span>
+                      )}
+                      <span>{renderInlineFormatting(cell)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>,
+        );
+        continue;
+      }
+    }
+
+    // Tiêu đề (#, ##, ###)
+    const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch) {
+      blocks.push(
+        <p
+          key={`h-${i}`}
+          className="font-bold text-[#2B4620] text-[14.5px] mt-2 mb-1 leading-snug"
+        >
+          {renderInlineFormatting(headingMatch[1])}
+        </p>,
+      );
+      i += 1;
+      continue;
+    }
+
+    // Gạch đầu dòng (- , * , • )
+    const bulletMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+    if (bulletMatch) {
+      blocks.push(
+        <div key={`b-${i}`} className="flex items-start gap-1.5 pl-1 my-0.5">
+          <span className="text-[#4E7A38] font-bold shrink-0">•</span>
+          <div className="flex-1">{renderInlineFormatting(bulletMatch[1])}</div>
+        </div>,
+      );
+      i += 1;
+      continue;
+    }
+
+    // Danh sách đánh số (1. , 2. )
+    const numMatch = trimmed.match(/^(\d+[.)])\s+(.+)$/);
+    if (numMatch) {
+      blocks.push(
+        <div key={`n-${i}`} className="flex items-start gap-1.5 pl-0.5 mt-1.5 mb-0.5">
+          <span className="font-bold text-[#3D632B] shrink-0">{numMatch[1]}</span>
+          <div className="flex-1">{renderInlineFormatting(numMatch[2])}</div>
+        </div>,
+      );
+      i += 1;
+      continue;
+    }
+
+    blocks.push(
+      <p key={`p-${i}`} className="my-0.5">
+        {renderInlineFormatting(trimmed)}
+      </p>,
+    );
+    i += 1;
+  }
+
+  return <div className="space-y-0.5">{blocks}</div>;
 }
 
 const PROJECT_IDEAS = [
@@ -82,9 +245,9 @@ export default function AssistantPage() {
       const greeting = {
         uid: account.uid,
         role: 'assistant',
-        content: `Xin chào ${account.nickname}! Mình là Chuyên gia AI Môi trường của Eco Score 🌱\nHiện Ví Xám của bạn đang ở ${profile.co2Today.toFixed(
+        content: `Xin chào **${account.nickname}**! Mình là Chuyên gia AI Môi trường của Eco Score 🌱\nHiện Ví Xám của bạn đang ở **${profile.co2Today.toFixed(
           2,
-        )}/${DAILY_LIMIT_KG}kg CO2 hôm nay. Bạn có thể hỏi bất kỳ vấn đề nào về khí hậu, hệ số phát thải, phân loại rác hay Luật Bảo vệ Môi trường — mình sẽ tra cứu và đính kèm nguồn minh chứng cụ thể!`,
+        )}/${DAILY_LIMIT_KG}kg CO2** hôm nay. Bạn có thể hỏi bất kỳ vấn đề nào về khí hậu, hệ số phát thải, phân loại rác hay Luật Bảo vệ Môi trường — mình sẽ tra cứu và đính kèm nguồn minh chứng cụ thể!`,
       };
       const { data: inserted, error } = await supabase
         .from('chat_messages')
@@ -197,13 +360,17 @@ export default function AssistantPage() {
               className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
             >
               <div
-                className={`max-w-[88%] px-3.5 py-2.5 text-sm whitespace-pre-line leading-relaxed border-2 border-[#4A3F35] rounded-2xl ${
+                className={`max-w-[88%] px-3.5 py-2.5 text-sm leading-relaxed border-2 border-[#4A3F35] rounded-2xl ${
                   m.role === 'user'
-                    ? 'bg-[#D9E8F5] rounded-br-sm'
+                    ? 'bg-[#D9E8F5] rounded-br-sm whitespace-pre-line'
                     : 'bg-[#D9F0C5] rounded-bl-sm'
                 }`}
               >
-                <div>{text}</div>
+                {m.role === 'user' ? (
+                  <div>{text}</div>
+                ) : (
+                  <FormattedChatText text={text} />
+                )}
 
                 {sources.length > 0 && (
                   <div className="mt-2.5 pt-2 border-t border-[#4A3F35]/25 space-y-1.5">
