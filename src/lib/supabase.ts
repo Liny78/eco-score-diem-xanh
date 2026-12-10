@@ -8,4 +8,8 @@ export const supabase = createClient(
   anonKey ?? 'placeholder-anon-key',
 );
 
-export const today = () => new Date().toISOString().slice(0, 10);
+// Lấy ngày hiện tại theo giờ Việt Nam (UTC+7)
+export const today = () => {
+  const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return vnNow.toISOString().slice(0, 10);
+};
