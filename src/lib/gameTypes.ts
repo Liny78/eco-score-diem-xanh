@@ -15,6 +15,11 @@ export interface GameStateData {
   decorLevel: number;
   unlockedDishes: string[];
   staff: string[];
+  staffLevels?: Record<string, number>;
+  staffNextPayAt?: Record<string, number>;
+  stoveCount?: number;
+  fridgeLevel?: number;
+  shelfLevel?: number;
   coins: number;
   stars: number;
   quests?: QuestProgress | null;
@@ -48,6 +53,11 @@ export const DEFAULT_GAME_STATE: GameStateData = {
   decorLevel: 1,
   unlockedDishes: ['pho'],
   staff: [],
+  staffLevels: {},
+  staffNextPayAt: {},
+  stoveCount: 1,
+  fridgeLevel: 0,
+  shelfLevel: 0,
   coins: 20,
   stars: 0,
 };
