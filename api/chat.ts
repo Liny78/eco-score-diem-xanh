@@ -16,7 +16,11 @@ interface Co2Context {
   penaltyActive?: boolean;
 }
 
-async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 9000) {
+function cleanApiKey(raw: string): string {
+  return raw.trim().replace(/^["']+|["']+$/g, '').trim();
+}
+
+async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 10000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -155,6 +159,7 @@ async function buildFallbackResponse(
   question: string,
   co2Context: Co2Context | undefined,
   missingKey: boolean,
+  errorDetail: string,
 ) {
   const q = question.toLowerCase();
   const keywords = extractKeywords(question);
@@ -163,7 +168,7 @@ async function buildFallbackResponse(
 
   const statusHeader = missingKey
     ? '⚙️ (Chế độ gợi ý nhanh — Máy chủ Vercel chưa gắn GROQ_API_KEY hoặc GEMINI_API_KEY)'
-    : '⚡ (Chế độ gợi ý nhanh — Máy chủ AI đang tạm bận hoặc chạm giới hạn tốc độ phút)';
+    : `⚡ (Chế độ gợi ý nhanh — Lỗi kết nối AI: ${errorDetail || 'Không xác định'})`;
 
   let localReply = '';
 
@@ -224,42 +229,47 @@ async function callGroq(
   systemText: string,
   history: any[],
   message: string,
-): Promise<string | null> {
-  const messages = [
-    { role: 'system', content: systemText },
-    ...history.map((m: { role: string; text: string }) => ({
-      role: m.role === 'user' ? 'user' : 'assistant',
-      content: m.text,
-    })),
-    { role: 'user', content: message },
-  ];
+): Promise<{ text: string | null; error?: string }> {
+  try {
+    const messages = [
+      { role: 'system', content: systemText },
+      ...history.map((m: { role: string; text: string }) => ({
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: m.text,
+      })),
+      { role: 'user', content: message },
+    ];
 
-  const res = await fetchWithTimeout(
-    'https://api.groq.com/openai/v1/chat/completions',
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
+    const res = await fetchWithTimeout(
+      'https://api.groq.com/openai/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          temperature: 0.3,
+          max_tokens: 1024,
+        }),
       },
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature: 0.3,
-        max_tokens: 1024,
-      }),
-    },
-    12000,
-  );
+      12000,
+    );
 
-  if (!res.ok) {
-    const errBody = await res.text().catch(() => '');
-    console.error(`[Groq ${model}] status=${res.status}`, errBody.slice(0, 200));
-    return null;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data?.error?.message || `HTTP ${res.status}`;
+      return { text: null, error: `Groq(${model}): ${msg}` };
+    }
+    const text = data?.choices?.[0]?.message?.content;
+    return typeof text === 'string' && text.trim()
+      ? { text: text.trim() }
+      : { text: null, error: `Groq(${model}): Phản hồi rỗng` };
+  } catch (err: any) {
+    return { text: null, error: `Groq(${model}): ${err?.message || 'Timeout'}` };
   }
-  const data = await res.json();
-  const text = data?.choices?.[0]?.message?.content;
-  return typeof text === 'string' && text.trim() ? text.trim() : null;
 }
 
 async function callGemini(
@@ -268,37 +278,42 @@ async function callGemini(
   systemText: string,
   history: any[],
   message: string,
-): Promise<string | null> {
-  const contents = [
-    ...history.map((m: { role: string; text: string }) => ({
-      role: m.role === 'user' ? 'user' : 'model',
-      parts: [{ text: m.text }],
-    })),
-    { role: 'user', parts: [{ text: message }] },
-  ];
+): Promise<{ text: string | null; error?: string }> {
+  try {
+    const contents = [
+      ...history.map((m: { role: string; text: string }) => ({
+        role: m.role === 'user' ? 'user' : 'model',
+        parts: [{ text: m.text }],
+      })),
+      { role: 'user', parts: [{ text: message }] },
+    ];
 
-  const res = await fetchWithTimeout(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemText }] },
-        contents,
-        generationConfig: { temperature: 0.3 },
-      }),
-    },
-    12000,
-  );
+    const res = await fetchWithTimeout(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemText }] },
+          contents,
+          generationConfig: { temperature: 0.3 },
+        }),
+      },
+      12000,
+    );
 
-  if (!res.ok) {
-    const errBody = await res.text().catch(() => '');
-    console.error(`[Gemini ${model}] status=${res.status}`, errBody.slice(0, 200));
-    return null;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data?.error?.message || `HTTP ${res.status}`;
+      return { text: null, error: `Gemini(${model}): ${msg}` };
+    }
+    const text = data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('');
+    return typeof text === 'string' && text.trim()
+      ? { text: text.trim() }
+      : { text: null, error: `Gemini(${model}): Phản hồi rỗng` };
+  } catch (err: any) {
+    return { text: null, error: `Gemini(${model}): ${err?.message || 'Timeout'}` };
   }
-  const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('');
-  return typeof text === 'string' && text.trim() ? text.trim() : null;
 }
 
 export default async function handler(req: any, res: any) {
@@ -325,12 +340,12 @@ export default async function handler(req: any, res: any) {
     ).trim();
 
     const groqKeys = [
-      ...rawGroq.split(',').map((k) => k.trim()).filter(Boolean),
-      ...rawGemini.split(',').map((k) => k.trim()).filter((k) => k.startsWith('gsk_')),
+      ...rawGroq.split(',').map(cleanApiKey).filter(Boolean),
+      ...rawGemini.split(',').map(cleanApiKey).filter((k) => k.startsWith('gsk_')),
     ];
     const geminiKeys = rawGemini
       .split(',')
-      .map((k) => k.trim())
+      .map(cleanApiKey)
       .filter((k) => k && !k.startsWith('gsk_'));
 
     const missingKey = groqKeys.length === 0 && geminiKeys.length === 0;
@@ -341,26 +356,40 @@ export default async function handler(req: any, res: any) {
     const systemText = BASE_SYSTEM_PROMPT + contextNote;
 
     let aiReply: string | null = null;
+    const errors: string[] = [];
 
-    // Tầng 1: Groq Llama 3.3 70B
     for (const k of groqKeys) {
       if (aiReply) break;
-      aiReply = await callGroq(k, 'llama-3.3-70b-versatile', systemText, history, message);
+      const r1 = await callGroq(k, 'llama-3.3-70b-versatile', systemText, history, message);
+      if (r1.text) {
+        aiReply = r1.text;
+        break;
+      }
+      if (r1.error) errors.push(r1.error);
+
+      const r2 = await callGroq(k, 'llama-3.1-8b-instant', systemText, history, message);
+      if (r2.text) {
+        aiReply = r2.text;
+        break;
+      }
+      if (r2.error) errors.push(r2.error);
     }
 
-    // Tầng 2: Groq Llama 3.1 8B
-    for (const k of groqKeys) {
-      if (aiReply) break;
-      aiReply = await callGroq(k, 'llama-3.1-8b-instant', systemText, history, message);
-    }
-
-    // Tầng 3: Gemini 2.5 Flash & Flash-Lite
     for (const k of geminiKeys) {
       if (aiReply) break;
-      aiReply = await callGemini(k, 'gemini-2.5-flash', systemText, history, message);
-      if (!aiReply) {
-        aiReply = await callGemini(k, 'gemini-2.5-flash-lite', systemText, history, message);
+      const g1 = await callGemini(k, 'gemini-2.5-flash', systemText, history, message);
+      if (g1.text) {
+        aiReply = g1.text;
+        break;
       }
+      if (g1.error) errors.push(g1.error);
+
+      const g2 = await callGemini(k, 'gemini-2.0-flash', systemText, history, message);
+      if (g2.text) {
+        aiReply = g2.text;
+        break;
+      }
+      if (g2.error) errors.push(g2.error);
     }
 
     if (aiReply) {
@@ -368,11 +397,16 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({ reply: aiReply, sources });
     }
 
-    const fallback = await buildFallbackResponse(message, co2Context, missingKey);
+    const fallback = await buildFallbackResponse(message, co2Context, missingKey, errors[0] || '');
     return res.status(200).json(fallback);
-  } catch {
+  } catch (err: any) {
     const msg = typeof req.body?.message === 'string' ? req.body.message : 'môi trường';
-    const fallback = await buildFallbackResponse(msg, req.body?.co2Context, false);
+    const fallback = await buildFallbackResponse(
+      msg,
+      req.body?.co2Context,
+      false,
+      err?.message || 'Lỗi xử lý server',
+    );
     return res.status(200).json(fallback);
   }
 }
