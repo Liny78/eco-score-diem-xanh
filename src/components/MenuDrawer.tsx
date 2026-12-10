@@ -9,6 +9,7 @@ import {
   Check,
   User,
   Users,
+  UserPlus,
   Trophy,
   Mail,
   Sparkles,
@@ -29,19 +30,23 @@ import {
   connectEmailAccount,
   disconnectEmailAccount,
   fetchCompanionBonds,
+  fetchFriendConnections,
   fetchLeaderboard,
   fetchPlayerByUid,
   requestSetRelation,
   respondCompanionInvite,
+  respondFriendInvite,
   respondSetRelation,
-  sendCompanionInvite,
+  sendFriendInvite,
+  sendSoulmateInvite,
   type CompanionBond,
+  type FriendConnection,
   type PublicPlayerSummary,
   type PublicRelationBadge,
   type RelationType,
 } from '@/lib/playerProfile';
 
-type Layer2View = 'home' | 'profile' | 'companions' | 'leaderboard';
+type Layer2View = 'home' | 'profile' | 'friends' | 'companions' | 'leaderboard';
 type Layer3View = null | 'customize' | 'inspect';
 
 export default function MenuDrawer({
@@ -71,9 +76,15 @@ export default function MenuDrawer({
   const [passwordInput, setPasswordInput] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
 
-  // Companions & Streaks states
+  // Friends (Kết bạn thường - không giữ chuỗi)
+  const [friends, setFriends] = useState<FriendConnection[]>([]);
+  const [friendInviteUid, setFriendInviteUid] = useState('');
+  const [friendsLoading, setFriendsLoading] = useState(false);
+
+  // Soulmates / Set Tri kỉ (Giữ chuỗi & danh hiệu công khai)
   const [bonds, setBonds] = useState<CompanionBond[]>([]);
-  const [inviteUid, setInviteUid] = useState('');
+  const [soulmateUid, setSoulmateUid] = useState('');
+  const [selectedRelation, setSelectedRelation] = useState<Exclude<RelationType, 'none'>>('soulmate');
   const [bondsLoading, setBondsLoading] = useState(false);
 
   // Leaderboard states
@@ -92,23 +103,34 @@ export default function MenuDrawer({
     setTimeout(() => setToast(null), 2600);
   };
 
-  const loadBonds = async () => {
+  const loadSocial = async () => {
+    setFriendsLoading(true);
     setBondsLoading(true);
-    const list = await fetchCompanionBonds(account.uid);
-    setBonds(list);
-    const pendingCount = list.filter(
+    const [friendList, bondList] = await Promise.all([
+      fetchFriendConnections(account.uid),
+      fetchCompanionBonds(account.uid),
+    ]);
+    setFriends(friendList);
+    setBonds(bondList);
+
+    const pendingFriends = friendList.filter(
+      (f) => f.status === 'pending' && f.requesterUid !== account.uid,
+    ).length;
+    const pendingBonds = bondList.filter(
       (b) =>
         (b.status === 'pending' && b.requesterUid !== account.uid) ||
         (b.status === 'active' &&
           b.pendingRelation !== 'none' &&
           b.relationRequester !== account.uid),
     ).length;
-    onBadgeChange?.(pendingCount);
+
+    onBadgeChange?.(pendingFriends + pendingBonds);
+    setFriendsLoading(false);
     setBondsLoading(false);
   };
 
   useEffect(() => {
-    loadBonds();
+    loadSocial();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account.uid, open]);
 
@@ -116,10 +138,16 @@ export default function MenuDrawer({
     if (layer2 !== 'leaderboard') return;
     let cancelled = false;
     setLbLoading(true);
-    const partnerUids = bonds
+    const friendUids = friends
+      .filter((f) => f.status === 'active' && f.partner)
+      .map((f) => f.partner!.uid);
+    const bondUids = bonds
       .filter((b) => b.status === 'active' && b.partner)
       .map((b) => b.partner!.uid);
-    const scopeList = lbScope === 'friends' ? [account.uid, ...partnerUids] : undefined;
+    const scopeList =
+      lbScope === 'friends'
+        ? Array.from(new Set([account.uid, ...friendUids, ...bondUids]))
+        : undefined;
     fetchLeaderboard(lbMetric, scopeList).then((rows) => {
       if (!cancelled) {
         setLbRows(rows);
@@ -129,7 +157,7 @@ export default function MenuDrawer({
     return () => {
       cancelled = true;
     };
-  }, [layer2, lbMetric, lbScope, bonds, account.uid]);
+  }, [layer2, lbMetric, lbScope, friends, bonds, account.uid]);
 
   const copyUid = async (uid: string) => {
     try {
@@ -168,20 +196,41 @@ export default function MenuDrawer({
     showToast('Đã ngắt liên kết Email trên thiết bị này.');
   };
 
-  const handleSendInvite = async (target?: string) => {
-    const uidToInvite = target ?? inviteUid;
-    const res = await sendCompanionInvite(account.uid, uidToInvite);
+  // --- Handlers: Kết bạn thường ---
+  const handleSendFriendInvite = async (target?: string) => {
+    const uidToInvite = target ?? friendInviteUid;
+    const res = await sendFriendInvite(account.uid, uidToInvite);
     showToast(res.message);
     if (res.ok) {
-      setInviteUid('');
-      await loadBonds();
+      setFriendInviteUid('');
+      await loadSocial();
     }
   };
 
-  const handleRespondInvite = async (bondId: string, accept: boolean) => {
+  const handleRespondFriendInvite = async (id: string, accept: boolean) => {
+    const res = await respondFriendInvite(id, accept);
+    showToast(res.message);
+    await loadSocial();
+  };
+
+  // --- Handlers: Set Tri kỉ (Giữ chuỗi) ---
+  const handleSendSoulmateInvite = async (
+    target?: string,
+    rel: Exclude<RelationType, 'none'> = selectedRelation,
+  ) => {
+    const uidToInvite = target ?? soulmateUid;
+    const res = await sendSoulmateInvite(account.uid, uidToInvite, rel);
+    showToast(res.message);
+    if (res.ok) {
+      setSoulmateUid('');
+      await loadSocial();
+    }
+  };
+
+  const handleRespondSoulmateInvite = async (bondId: string, accept: boolean) => {
     const res = await respondCompanionInvite(bondId, accept);
     showToast(res.message);
-    await loadBonds();
+    await loadSocial();
   };
 
   const handleRequestRelation = async (
@@ -190,13 +239,13 @@ export default function MenuDrawer({
   ) => {
     const res = await requestSetRelation(bond, account.uid, rel);
     showToast(res.message);
-    await loadBonds();
+    await loadSocial();
   };
 
   const handleRespondRelation = async (bond: CompanionBond, accept: boolean) => {
     const res = await respondSetRelation(bond, accept);
     showToast(res.message);
-    await loadBonds();
+    await loadSocial();
   };
 
   if (!open) return null;
@@ -205,15 +254,22 @@ export default function MenuDrawer({
   const frame = FRAME_OPTIONS.find((f) => f.id === account.frameId) ?? FRAME_OPTIONS[0];
   const title = TITLE_OPTIONS.find((t) => t.id === account.titleId) ?? TITLE_OPTIONS[0];
 
-  const incomingInvites = bonds.filter(
+  const incomingFriends = friends.filter(
+    (f) => f.status === 'pending' && f.requesterUid !== account.uid,
+  );
+  const outgoingFriends = friends.filter(
+    (f) => f.status === 'pending' && f.requesterUid === account.uid,
+  );
+  const activeFriends = friends.filter((f) => f.status === 'active');
+
+  const incomingBonds = bonds.filter(
     (b) => b.status === 'pending' && b.requesterUid !== account.uid,
   );
-  const outgoingInvites = bonds.filter(
+  const outgoingBonds = bonds.filter(
     (b) => b.status === 'pending' && b.requesterUid === account.uid,
   );
   const activeBonds = bonds.filter((b) => b.status === 'active');
 
-  // Toàn bộ các mối quan hệ đã set của bản thân để hiển thị trong mục "Tri kỉ"
   const myPublicRelations: PublicRelationBadge[] = activeBonds
     .filter((b) => b.relationType !== 'none' && b.relationType in RELATION_META && b.partner)
     .map((b) => ({
@@ -265,11 +321,13 @@ export default function MenuDrawer({
               ? '🔍 Thẻ Hồ Sơ Người Chơi'
               : layer2 === 'profile'
                 ? '🪪 Hồ Sơ Cá Nhân'
-                : layer2 === 'companions'
-                  ? '🔥 Chuỗi Đồng Hành & Tri Kỉ'
-                  : layer2 === 'leaderboard'
-                    ? '🏆 Bảng Xếp Hạng'
-                    : '☰ Menu & Cộng Đồng'}
+                : layer2 === 'friends'
+                  ? '👋 Danh Sách Bạn Bè'
+                  : layer2 === 'companions'
+                    ? '🔥 Chuỗi Đồng Hành & Tri Kỉ'
+                    : layer2 === 'leaderboard'
+                      ? '🏆 Bảng Xếp Hạng'
+                      : '☰ Menu & Cộng Đồng'}
         </h2>
         <button
           onClick={() => {
@@ -402,12 +460,20 @@ export default function MenuDrawer({
               }
             />
             {inspectedPlayer.uid !== account.uid && (
-              <button
-                onClick={() => handleSendInvite(inspectedPlayer.uid)}
-                className="btn-sketch w-full bg-[#A7D58A] font-hand text-lg font-bold py-2.5 flex items-center justify-center gap-2"
-              >
-                <Flame size={18} /> Mời Lập Chuỗi Đồng Hành
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => handleSendFriendInvite(inspectedPlayer.uid)}
+                  className="btn-sketch bg-[#D9E8F5] font-hand text-base font-bold py-2.5 flex items-center justify-center gap-1.5"
+                >
+                  <UserPlus size={17} /> Kết bạn
+                </button>
+                <button
+                  onClick={() => handleSendSoulmateInvite(inspectedPlayer.uid, 'soulmate')}
+                  className="btn-sketch bg-[#EFE3FF] font-hand text-base font-bold py-2.5 flex items-center justify-center gap-1.5"
+                >
+                  <Flame size={17} /> Set Tri kỉ
+                </button>
+              </div>
             )}
           </div>
         )}
@@ -500,7 +566,7 @@ export default function MenuDrawer({
               )}
             </section>
 
-            {/* Email Account Protection (1-1 Binding) */}
+            {/* Email Account Protection */}
             <section className="card-paper p-4 space-y-2.5 bg-[#FFF6E5]">
               <h3 className="font-hand text-lg font-bold flex items-center gap-1.5">
                 <Mail size={18} className="text-[#B07B3A]" /> Bảo vệ & Khôi phục bằng Email
@@ -562,66 +628,64 @@ export default function MenuDrawer({
           </div>
         )}
 
-        {/* ================= LAYER 2: COMPANIONS & SET RELATION ================= */}
-        {!layer3 && layer2 === 'companions' && (
+        {/* ================= LAYER 2: FRIENDS (KẾT BẠN THƯỜNG - KHÔNG GIỮ CHUỖI) ================= */}
+        {!layer3 && layer2 === 'friends' && (
           <div className="space-y-4">
-            {/* Send Companion Invite by UID */}
             <section className="card-paper p-4 space-y-2.5">
               <h3 className="font-hand text-lg font-bold flex items-center gap-1.5">
-                <Flame size={18} className="text-[#E86A5B]" /> Mời Lập Chuỗi Đồng Hành
+                <UserPlus size={18} className="text-[#264B6E]" /> Thêm Bạn Bè (UID)
               </h3>
               <p className="text-xs text-[#6E5C4A] leading-relaxed">
-                Nhập UID 8 chữ số của bạn bè, anh chị em hoặc người thương. Khi cùng giữ Ví Xám ≤
-                5,5kg CO₂ mỗi ngày, chuỗi đồng hành sẽ tăng để set <b>Anh Em, Chị Em, Gia Đình,
-                Tri Kỉ, Set Love</b> công khai trên hồ sơ!
+                Kết bạn giúp hai người xem hồ sơ của nhau và cùng đua Top Bảng xếp hạng bạn bè.
+                *(Kết bạn thường không tính chuỗi ngày — muốn giữ chuỗi cần Set Tri kỉ nhé!)*
               </p>
               <div className="flex gap-2">
                 <input
                   type="text"
                   inputMode="numeric"
                   maxLength={8}
-                  value={inviteUid}
-                  onChange={(e) => setInviteUid(e.target.value.replace(/\D/g, ''))}
+                  value={friendInviteUid}
+                  onChange={(e) => setFriendInviteUid(e.target.value.replace(/\D/g, ''))}
                   placeholder="Nhập UID 8 số..."
                   className="flex-1 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-3 py-2 text-sm font-mono"
                 />
                 <button
-                  onClick={() => handleSendInvite()}
-                  className="btn-sketch bg-[#A7D58A] font-hand font-bold text-base px-4"
+                  onClick={() => handleSendFriendInvite()}
+                  className="btn-sketch bg-[#D9E8F5] font-hand font-bold text-base px-4"
                 >
-                  Gửi mời
+                  Kết bạn
                 </button>
               </div>
             </section>
 
-            {/* Incoming Invites */}
-            {incomingInvites.length > 0 && (
+            {/* Incoming Friend Requests */}
+            {incomingFriends.length > 0 && (
               <section className="card-paper p-4 space-y-2.5 bg-[#FFE8B8]">
                 <h3 className="font-hand text-lg font-bold">
-                  📩 Lời mời đang chờ bạn xác nhận ({incomingInvites.length})
+                  📩 Lời mời kết bạn ({incomingFriends.length})
                 </h3>
-                {incomingInvites.map((b) => (
+                {incomingFriends.map((f) => (
                   <div
-                    key={b.id}
+                    key={f.id}
                     className="rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] p-3 flex items-center justify-between gap-2"
                   >
                     <div>
                       <p className="text-xs font-bold">
-                        {b.partner?.nickname ?? `UID ${b.requesterUid}`}
+                        {f.partner?.nickname ?? `UID ${f.requesterUid}`}
                       </p>
                       <p className="text-[10px] text-[#6E5C4A] font-mono">
-                        UID: {b.requesterUid}
+                        UID: {f.requesterUid}
                       </p>
                     </div>
                     <div className="flex gap-1.5">
                       <button
-                        onClick={() => handleRespondInvite(b.id, true)}
+                        onClick={() => handleRespondFriendInvite(f.id, true)}
                         className="btn-sketch bg-[#A7D58A] text-xs font-bold px-3 py-1.5"
                       >
                         ✓ Đồng ý
                       </button>
                       <button
-                        onClick={() => handleRespondInvite(b.id, false)}
+                        onClick={() => handleRespondFriendInvite(f.id, false)}
                         className="btn-sketch bg-[#F7C4B8] text-xs font-bold px-3 py-1.5"
                       >
                         ✕ Từ chối
@@ -632,20 +696,20 @@ export default function MenuDrawer({
               </section>
             )}
 
-            {/* Outgoing Invites */}
-            {outgoingInvites.length > 0 && (
+            {/* Outgoing Friend Requests */}
+            {outgoingFriends.length > 0 && (
               <section className="card-paper p-3 space-y-1.5 bg-[#FFF6E5]">
                 <p className="text-xs font-bold text-[#6E5C4A]">
-                  ⏳ Đang chờ đối phương đồng ý:
+                  ⏳ Đang chờ đồng ý kết bạn:
                 </p>
-                {outgoingInvites.map((b) => (
+                {outgoingFriends.map((f) => (
                   <div
-                    key={b.id}
+                    key={f.id}
                     className="text-xs flex items-center justify-between bg-[#FFFDF6] border border-[#4A3F35] rounded-lg px-2.5 py-1.5"
                   >
-                    <span>{b.partner?.nickname ?? 'Người chơi'}</span>
+                    <span>{f.partner?.nickname ?? 'Người chơi'}</span>
                     <button
-                      onClick={() => handleRespondInvite(b.id, false)}
+                      onClick={() => handleRespondFriendInvite(f.id, false)}
                       className="text-[11px] text-[#B05B3A] font-bold"
                     >
                       Hủy lời mời
@@ -655,17 +719,190 @@ export default function MenuDrawer({
               </section>
             )}
 
-            {/* Active Companion Bonds & Set Relation */}
+            {/* Active Friends List */}
+            <section className="space-y-2.5">
+              <h3 className="font-hand text-lg font-bold px-1">
+                👋 Bạn bè của bạn ({activeFriends.length})
+              </h3>
+              {friendsLoading ? (
+                <p className="text-xs text-center text-[#8B7B6B] py-4">Đang tải...</p>
+              ) : activeFriends.length === 0 ? (
+                <div className="card-paper p-5 text-center text-xs text-[#8B7B6B]">
+                  Chưa có bạn bè nào. Nhập UID 8 số ở trên để kết bạn nhé!
+                </div>
+              ) : (
+                activeFriends.map((f) => {
+                  const p = f.partner;
+                  const pAvatar =
+                    AVATAR_OPTIONS.find((a) => a.id === p?.avatarId) ?? AVATAR_OPTIONS[0];
+                  return (
+                    <div
+                      key={f.id}
+                      className="card-paper p-3 bg-[#FFFDF6] flex items-center justify-between gap-2"
+                    >
+                      <button
+                        onClick={() => p && openInspect(p)}
+                        className="flex items-center gap-2.5 text-left min-w-0"
+                      >
+                        <div className="w-10 h-10 rounded-full bg-[#FCE8B8] border-2 border-[#4A3F35] flex items-center justify-center text-xl shrink-0">
+                          {pAvatar.emoji}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold truncate">
+                            {p?.nickname ?? 'Bạn bè'}
+                          </p>
+                          <p className="text-[10px] text-[#6E5C4A] font-mono">
+                            UID: {p?.uid} · 🌿 {p?.greenPoints ?? 0} điểm
+                          </p>
+                        </div>
+                      </button>
+                      {p && (
+                        <button
+                          onClick={() => handleSendSoulmateInvite(p.uid, 'soulmate')}
+                          className="btn-sketch bg-[#EFE3FF] text-[11px] font-bold px-2.5 py-1.5 shrink-0"
+                        >
+                          ✨ Set Tri kỉ
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* ================= LAYER 2: SET TRI KỈ (GIỮ CHUỖI & DANH HIỆU CÔNG KHAI) ================= */}
+        {!layer3 && layer2 === 'companions' && (
+          <div className="space-y-4">
+            <section className="card-paper p-4 space-y-2.5">
+              <h3 className="font-hand text-lg font-bold flex items-center gap-1.5">
+                <Flame size={18} className="text-[#E86A5B]" /> Mời Set Tri Kỉ & Giữ Chuỗi
+              </h3>
+              <p className="text-xs text-[#6E5C4A] leading-relaxed">
+                Chỉ khi <b>Set Tri kỉ</b> và được cả 2 bên đồng ý, hai bạn mới bắt đầu{' '}
+                <b>tính chuỗi ngày sống xanh chung</b> và hiển thị danh hiệu công khai trong mục{' '}
+                <b>✨ Tri kỉ</b> trên hồ sơ!
+              </p>
+
+              {/* Chọn danh hiệu muốn mời */}
+              <div className="grid grid-cols-3 gap-1.5">
+                {RELATION_ORDER.map((relKey) => {
+                  const meta = RELATION_META[relKey];
+                  const active = selectedRelation === relKey;
+                  return (
+                    <button
+                      key={relKey}
+                      type="button"
+                      onClick={() => setSelectedRelation(relKey)}
+                      className={`text-[11px] font-bold py-1.5 px-2 rounded-xl border-2 border-[#4A3F35] text-center ${
+                        active ? meta.badgeBg : 'bg-[#FFF3DC] opacity-75'
+                      }`}
+                    >
+                      {meta.emoji} {meta.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={soulmateUid}
+                  onChange={(e) => setSoulmateUid(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Nhập UID 8 số..."
+                  className="flex-1 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-3 py-2 text-sm font-mono"
+                />
+                <button
+                  onClick={() => handleSendSoulmateInvite()}
+                  className="btn-sketch bg-[#A7D58A] font-hand font-bold text-base px-4"
+                >
+                  Gửi mời
+                </button>
+              </div>
+            </section>
+
+            {/* Incoming Set Tri kỉ Invites */}
+            {incomingBonds.length > 0 && (
+              <section className="card-paper p-4 space-y-2.5 bg-[#FFE8B8]">
+                <h3 className="font-hand text-lg font-bold">
+                  💌 Lời mời Set Tri kỉ chờ bạn xác nhận ({incomingBonds.length})
+                </h3>
+                {incomingBonds.map((b) => {
+                  const relMeta =
+                    b.relationType !== 'none' && b.relationType in RELATION_META
+                      ? RELATION_META[b.relationType]
+                      : RELATION_META.soulmate;
+                  return (
+                    <div
+                      key={b.id}
+                      className="rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] p-3 flex items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="text-xs font-bold">
+                          {b.partner?.nickname ?? `UID ${b.requesterUid}`}
+                        </p>
+                        <span
+                          className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#4A3F35] mt-0.5 ${relMeta.badgeBg}`}
+                        >
+                          Mời set: {relMeta.emoji} {relMeta.label}
+                        </span>
+                      </div>
+                      <div className="flex gap-1.5">
+                        <button
+                          onClick={() => handleRespondSoulmateInvite(b.id, true)}
+                          className="btn-sketch bg-[#A7D58A] text-xs font-bold px-3 py-1.5"
+                        >
+                          ✓ Đồng ý
+                        </button>
+                        <button
+                          onClick={() => handleRespondSoulmateInvite(b.id, false)}
+                          className="btn-sketch bg-[#F7C4B8] text-xs font-bold px-3 py-1.5"
+                        >
+                          ✕ Từ chối
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+
+            {/* Outgoing Set Tri kỉ Invites */}
+            {outgoingBonds.length > 0 && (
+              <section className="card-paper p-3 space-y-1.5 bg-[#FFF6E5]">
+                <p className="text-xs font-bold text-[#6E5C4A]">
+                  ⏳ Đang chờ đối phương đồng ý Set Tri kỉ:
+                </p>
+                {outgoingBonds.map((b) => (
+                  <div
+                    key={b.id}
+                    className="text-xs flex items-center justify-between bg-[#FFFDF6] border border-[#4A3F35] rounded-lg px-2.5 py-1.5"
+                  >
+                    <span>{b.partner?.nickname ?? 'Người chơi'}</span>
+                    <button
+                      onClick={() => handleRespondSoulmateInvite(b.id, false)}
+                      className="text-[11px] text-[#B05B3A] font-bold"
+                    >
+                      Hủy lời mời
+                    </button>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {/* Active Tri kỉ Bonds */}
             <section className="space-y-3">
               <h3 className="font-hand text-lg font-bold px-1">
-                🤝 Danh sách Đồng Hành & Tri Kỉ ({activeBonds.length})
+                ✨ Danh sách Tri kỉ & Chuỗi ({activeBonds.length})
               </h3>
               {bondsLoading ? (
                 <p className="text-xs text-center text-[#8B7B6B] py-4">Đang tải dữ liệu...</p>
               ) : activeBonds.length === 0 ? (
                 <div className="card-paper p-5 text-center text-xs text-[#8B7B6B]">
-                  Chưa có chuỗi đồng hành nào. Hãy chia sẻ UID <b>{account.uid}</b> hoặc nhập UID
-                  bạn bè ở trên nhé!
+                  Chưa thiết lập Tri kỉ với ai. Hãy gửi lời mời ở trên để bắt đầu giữ chuỗi nhé!
                 </div>
               ) : (
                 activeBonds.map((b) => {
@@ -675,7 +912,7 @@ export default function MenuDrawer({
                   const activeRel =
                     b.relationType !== 'none' && b.relationType in RELATION_META
                       ? RELATION_META[b.relationType]
-                      : null;
+                      : RELATION_META.companion;
                   const pendingRel =
                     b.pendingRelation !== 'none' && b.pendingRelation in RELATION_META
                       ? RELATION_META[b.pendingRelation]
@@ -699,14 +936,12 @@ export default function MenuDrawer({
                           </div>
                           <div>
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <p className="font-bold text-sm">{p?.nickname ?? 'Đồng hành'}</p>
-                              {activeRel && (
-                                <span
-                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#4A3F35] ${activeRel.badgeBg}`}
-                                >
-                                  {activeRel.emoji} {activeRel.label}
-                                </span>
-                              )}
+                              <p className="font-bold text-sm">{p?.nickname ?? 'Tri kỉ'}</p>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#4A3F35] ${activeRel.badgeBg}`}
+                              >
+                                {activeRel.emoji} {activeRel.label}
+                              </span>
                             </div>
                             <p className="text-[10px] text-[#6E5C4A]">
                               Bạn: {myGreenToday ? '✅ Xanh' : '⏳ Chưa chốt'} · Người ấy:{' '}
@@ -723,11 +958,10 @@ export default function MenuDrawer({
                         </div>
                       </div>
 
-                      {/* Incoming Set Relation Request */}
                       {incomingRelReq && pendingRel && (
                         <div className="rounded-xl border-2 border-[#4A3F35] bg-[#FAD2D8] p-2.5 space-y-2">
                           <p className="text-xs font-bold text-center">
-                            💌 {p?.nickname} gửi lời mời thiết lập{' '}
+                            💌 {p?.nickname} gửi lời mời đổi danh hiệu sang{' '}
                             <b>
                               {pendingRel.emoji} {pendingRel.label}
                             </b>
@@ -750,7 +984,6 @@ export default function MenuDrawer({
                         </div>
                       )}
 
-                      {/* Outgoing Pending Set Relation */}
                       {pendingRel && b.relationRequester === account.uid && (
                         <div className="rounded-xl border border-[#4A3F35] bg-[#FCE8B8] px-2.5 py-1.5 flex items-center justify-between text-xs">
                           <span>
@@ -768,40 +1001,32 @@ export default function MenuDrawer({
                         </div>
                       )}
 
-                      {/* Set Relation Buttons unlocked by streak milestones */}
                       {!pendingRel && (
                         <div className="pt-1.5 border-t border-dashed border-[#C7B8A1]">
                           <p className="text-[10px] font-bold text-[#6E5C4A] mb-1.5 flex items-center gap-1">
-                            <Heart size={11} className="text-[#D96B8A]" /> Thiết lập danh hiệu
-                            quan hệ (cần 2 bên đồng ý):
+                            <Heart size={11} className="text-[#D96B8A]" /> Đổi danh hiệu quan
+                            hệ (cần 2 bên đồng ý):
                           </p>
                           <div className="grid grid-cols-2 gap-1.5">
                             {RELATION_ORDER.map((relKey) => {
                               const meta = RELATION_META[relKey];
-                              const unlocked = b.streakDays >= meta.minDays;
                               const isCurrent = b.relationType === relKey;
                               return (
                                 <button
                                   key={relKey}
-                                  disabled={!unlocked || isCurrent}
+                                  disabled={isCurrent}
                                   onClick={() => handleRequestRelation(b, relKey)}
                                   className={`text-[11px] font-bold py-1.5 px-2 rounded-xl border-2 border-[#4A3F35] flex items-center justify-between ${
                                     isCurrent
                                       ? 'bg-[#A7D58A]'
-                                      : unlocked
-                                        ? 'bg-[#FFF3DC] hover:bg-[#FCE8B8]'
-                                        : 'bg-[#ECE7DD] opacity-60'
+                                      : 'bg-[#FFF3DC] hover:bg-[#FCE8B8]'
                                   }`}
                                 >
                                   <span>
                                     {meta.emoji} {meta.label}
                                   </span>
                                   <span className="text-[9px] text-[#6E5C4A]">
-                                    {isCurrent
-                                      ? '✓ Đang set'
-                                      : unlocked
-                                        ? 'Gửi mời'
-                                        : `🔒 ${meta.minDays}d`}
+                                    {isCurrent ? '✓ Đang set' : 'Đổi'}
                                   </span>
                                 </button>
                               );
@@ -820,7 +1045,6 @@ export default function MenuDrawer({
         {/* ================= LAYER 2: LEADERBOARD ================= */}
         {!layer3 && layer2 === 'leaderboard' && (
           <div className="space-y-3">
-            {/* Scope Filter */}
             <div className="grid grid-cols-2 gap-2">
               <button
                 onClick={() => setLbScope('all')}
@@ -836,11 +1060,10 @@ export default function MenuDrawer({
                   lbScope === 'friends' ? 'bg-[#A7D58A]' : 'bg-[#FFF3DC] opacity-75'
                 }`}
               >
-                🤝 Hội đồng hành
+                🤝 Bạn bè & Tri kỉ
               </button>
             </div>
 
-            {/* Metric Tabs */}
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
@@ -861,7 +1084,6 @@ export default function MenuDrawer({
               ))}
             </div>
 
-            {/* Ranking List */}
             <div className="space-y-2">
               {lbLoading ? (
                 <p className="text-xs text-center text-[#8B7B6B] py-6">
@@ -918,7 +1140,6 @@ export default function MenuDrawer({
         {/* ================= LAYER 1: OVERVIEW MENU ================= */}
         {!layer3 && layer2 === 'home' && (
           <div className="space-y-4">
-            {/* Compact Profile Banner */}
             <div
               onClick={() => setLayer2('profile')}
               className="card-paper p-4 bg-[#FFFDF6] flex items-center justify-between cursor-pointer hover:shadow-[4px_5px_0_rgba(74,63,53,0.9)] transition-shadow"
@@ -966,7 +1187,6 @@ export default function MenuDrawer({
               <ChevronRight size={20} className="text-[#8B7B6B]" />
             </div>
 
-            {/* Quick Stats Strip */}
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="card-paper p-2.5 bg-[#D9F0C5]">
                 <p className="font-hand text-xl font-bold">{account.greenPoints}</p>
@@ -982,7 +1202,6 @@ export default function MenuDrawer({
               </div>
             </div>
 
-            {/* Layer 1 Navigation Cards */}
             <div className="space-y-2.5">
               <button
                 onClick={() => setLayer2('profile')}
@@ -1003,8 +1222,33 @@ export default function MenuDrawer({
               </button>
 
               <button
+                onClick={() => setLayer2('friends')}
+                className="card-paper w-full p-3.5 bg-[#FFF9EC] flex items-center justify-between text-left"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#D9E8F5] border-2 border-[#4A3F35] flex items-center justify-center">
+                    <UserPlus size={20} />
+                  </div>
+                  <div>
+                    <p className="font-hand text-lg font-bold">Bạn bè ({activeFriends.length})</p>
+                    <p className="text-[11px] text-[#6E5C4A]">
+                      Kết bạn thường để xem hồ sơ & đua Top (không giữ chuỗi)
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {incomingFriends.length > 0 && (
+                    <span className="bg-[#E86A5B] text-white text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#4A3F35]">
+                      +{incomingFriends.length} mới
+                    </span>
+                  )}
+                  <ChevronRight size={18} />
+                </div>
+              </button>
+
+              <button
                 onClick={() => setLayer2('companions')}
-                className="card-paper w-full p-3.5 bg-[#FFF9EC] flex items-center justify-between text-left relative"
+                className="card-paper w-full p-3.5 bg-[#FFF9EC] flex items-center justify-between text-left"
               >
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-[#FAD2D8] border-2 border-[#4A3F35] flex items-center justify-center">
@@ -1013,14 +1257,14 @@ export default function MenuDrawer({
                   <div>
                     <p className="font-hand text-lg font-bold">Chuỗi Đồng Hành & Tri Kỉ</p>
                     <p className="text-[11px] text-[#6E5C4A]">
-                      Kết nối UID 2 chiều, giữ lửa xanh & set quan hệ đôi
+                      Set Tri kỉ 2 chiều để giữ chuỗi xanh & hiện danh hiệu
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  {incomingInvites.length > 0 && (
+                  {incomingBonds.length > 0 && (
                     <span className="bg-[#E86A5B] text-white text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#4A3F35]">
-                      +{incomingInvites.length} mới
+                      +{incomingBonds.length} mới
                     </span>
                   )}
                   <ChevronRight size={18} />
@@ -1049,7 +1293,6 @@ export default function MenuDrawer({
         )}
       </div>
 
-      {/* Toast */}
       {toast && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-8 z-[60] animate-pop-in">
           <div className="card-paper bg-[#FFF9EC] px-4 py-2 text-xs font-bold border-2 border-[#4A3F35] max-w-[85vw] text-center">
@@ -1136,7 +1379,7 @@ function PlayerCardView({
           <div className="px-3 pb-3 pt-1.5 border-t border-dashed border-[#C7B8A1] space-y-2 bg-[#FFFDF6]">
             {relations.length === 0 ? (
               <p className="text-[11px] text-[#8B7B6B] text-center py-2">
-                Chưa có mối quan hệ nào được thiết lập trên hồ sơ này.
+                Chưa có mối quan hệ Tri kỉ nào trên hồ sơ này.
               </p>
             ) : (
               relations.map((rel) => {
