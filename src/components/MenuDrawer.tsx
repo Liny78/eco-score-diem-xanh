@@ -3,6 +3,8 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Check,
   User,
@@ -14,7 +16,6 @@ import {
   Heart,
   ShieldCheck,
   LogOut,
-  Search,
   Edit3,
 } from 'lucide-react';
 import { useEco } from '@/context/EcoContext';
@@ -24,16 +25,19 @@ import {
   FRAME_OPTIONS,
   TITLE_OPTIONS,
   RELATION_META,
+  RELATION_ORDER,
   connectEmailAccount,
   disconnectEmailAccount,
   fetchCompanionBonds,
   fetchLeaderboard,
+  fetchPlayerByUid,
   requestSetRelation,
   respondCompanionInvite,
   respondSetRelation,
   sendCompanionInvite,
   type CompanionBond,
   type PublicPlayerSummary,
+  type PublicRelationBadge,
   type RelationType,
 } from '@/lib/playerProfile';
 
@@ -209,15 +213,26 @@ export default function MenuDrawer({
   );
   const activeBonds = bonds.filter((b) => b.status === 'active');
 
-  // Highest active relation badge to display on personal profile card
-  const featuredBond =
-    activeBonds.find((b) => b.relationType === 'love') ??
-    activeBonds.find((b) => b.relationType === 'bestie') ??
-    activeBonds.find((b) => b.relationType === 'companion');
+  // Toàn bộ các mối quan hệ đã set của bản thân để hiển thị trong mục "Tri kỉ"
+  const myPublicRelations: PublicRelationBadge[] = activeBonds
+    .filter((b) => b.relationType !== 'none' && b.relationType in RELATION_META && b.partner)
+    .map((b) => ({
+      partnerUid: b.partner!.uid,
+      partnerNickname: b.partner!.nickname,
+      partnerAvatarId: b.partner!.avatarId,
+      relationType: b.relationType as Exclude<RelationType, 'none'>,
+      streakDays: b.streakDays,
+    }));
 
-  const openInspect = (p: PublicPlayerSummary) => {
+  const featuredBadge = myPublicRelations[0];
+
+  const openInspect = async (p: PublicPlayerSummary) => {
     setInspectedPlayer(p);
     setLayer3('inspect');
+    const fresh = await fetchPlayerByUid(p.uid);
+    if (fresh) {
+      setInspectedPlayer(fresh);
+    }
   };
 
   const handleBack = () => {
@@ -251,7 +266,7 @@ export default function MenuDrawer({
               : layer2 === 'profile'
                 ? '🪪 Hồ Sơ Cá Nhân'
                 : layer2 === 'companions'
-                  ? '🔥 Chuỗi Đồng Hành & Quan Hệ'
+                  ? '🔥 Chuỗi Đồng Hành & Tri Kỉ'
                   : layer2 === 'leaderboard'
                     ? '🏆 Bảng Xếp Hạng'
                     : '☰ Menu & Cộng Đồng'}
@@ -370,6 +385,21 @@ export default function MenuDrawer({
             <PlayerCardView
               player={inspectedPlayer}
               onCopyUid={() => copyUid(inspectedPlayer.uid)}
+              onSelectPartner={(uid, nickname, avatarId) =>
+                openInspect({
+                  uid,
+                  nickname,
+                  avatarId,
+                  frameId: 'bamboo',
+                  titleId: 'rookie',
+                  bio: '',
+                  greenPoints: 0,
+                  greenDays: 0,
+                  gameLevel: 1,
+                  gameCoins: 0,
+                  gameStars: 0,
+                })
+              }
             />
             {inspectedPlayer.uid !== account.uid && (
               <button
@@ -398,10 +428,25 @@ export default function MenuDrawer({
                 gameLevel: game.level || 1,
                 gameCoins: game.coins,
                 gameStars: game.stars,
+                relations: myPublicRelations,
               }}
-              featuredBond={featuredBond}
               onCopyUid={() => copyUid(account.uid)}
               onCustomize={() => setLayer3('customize')}
+              onSelectPartner={(uid, nickname, avatarId) =>
+                openInspect({
+                  uid,
+                  nickname,
+                  avatarId,
+                  frameId: 'bamboo',
+                  titleId: 'rookie',
+                  bio: '',
+                  greenPoints: 0,
+                  greenDays: 0,
+                  gameLevel: 1,
+                  gameCoins: 0,
+                  gameStars: 0,
+                })
+              }
             />
 
             {/* Edit Nickname & Bio */}
@@ -526,9 +571,9 @@ export default function MenuDrawer({
                 <Flame size={18} className="text-[#E86A5B]" /> Mời Lập Chuỗi Đồng Hành
               </h3>
               <p className="text-xs text-[#6E5C4A] leading-relaxed">
-                Nhập UID 8 chữ số của người ấy. Khi hai bên cùng đồng ý và mỗi ngày cùng giữ Ví
-                Xám ≤ 5,5kg CO₂, chuỗi đồng hành sẽ tăng để mở khóa <b>Bạn Thân (3 ngày)</b> &{' '}
-                <b>Set Love (7 ngày)</b>!
+                Nhập UID 8 chữ số của bạn bè, anh chị em hoặc người thương. Khi cùng giữ Ví Xám ≤
+                5,5kg CO₂ mỗi ngày, chuỗi đồng hành sẽ tăng để set <b>Anh Em, Chị Em, Gia Đình,
+                Tri Kỉ, Set Love</b> công khai trên hồ sơ!
               </p>
               <div className="flex gap-2">
                 <input
@@ -549,7 +594,7 @@ export default function MenuDrawer({
               </div>
             </section>
 
-            {/* Incoming Invites (With Both Đồng ý & Từ chối) */}
+            {/* Incoming Invites */}
             {incomingInvites.length > 0 && (
               <section className="card-paper p-4 space-y-2.5 bg-[#FFE8B8]">
                 <h3 className="font-hand text-lg font-bold">
@@ -613,7 +658,7 @@ export default function MenuDrawer({
             {/* Active Companion Bonds & Set Relation */}
             <section className="space-y-3">
               <h3 className="font-hand text-lg font-bold px-1">
-                🤝 Danh sách Đồng Hành ({activeBonds.length})
+                🤝 Danh sách Đồng Hành & Tri Kỉ ({activeBonds.length})
               </h3>
               {bondsLoading ? (
                 <p className="text-xs text-center text-[#8B7B6B] py-4">Đang tải dữ liệu...</p>
@@ -628,9 +673,13 @@ export default function MenuDrawer({
                   const pAvatar =
                     AVATAR_OPTIONS.find((a) => a.id === p?.avatarId) ?? AVATAR_OPTIONS[0];
                   const activeRel =
-                    b.relationType !== 'none' ? RELATION_META[b.relationType] : null;
+                    b.relationType !== 'none' && b.relationType in RELATION_META
+                      ? RELATION_META[b.relationType]
+                      : null;
                   const pendingRel =
-                    b.pendingRelation !== 'none' ? RELATION_META[b.pendingRelation] : null;
+                    b.pendingRelation !== 'none' && b.pendingRelation in RELATION_META
+                      ? RELATION_META[b.pendingRelation]
+                      : null;
                   const incomingRelReq =
                     pendingRel && b.relationRequester !== account.uid;
                   const todayStr = today();
@@ -674,7 +723,7 @@ export default function MenuDrawer({
                         </div>
                       </div>
 
-                      {/* Incoming Set Relation Request (Đồng ý / Từ chối) */}
+                      {/* Incoming Set Relation Request */}
                       {incomingRelReq && pendingRel && (
                         <div className="rounded-xl border-2 border-[#4A3F35] bg-[#FAD2D8] p-2.5 space-y-2">
                           <p className="text-xs font-bold text-center">
@@ -721,15 +770,13 @@ export default function MenuDrawer({
 
                       {/* Set Relation Buttons unlocked by streak milestones */}
                       {!pendingRel && (
-                        <div className="pt-1 border-t border-dashed border-[#C7B8A1]">
+                        <div className="pt-1.5 border-t border-dashed border-[#C7B8A1]">
                           <p className="text-[10px] font-bold text-[#6E5C4A] mb-1.5 flex items-center gap-1">
                             <Heart size={11} className="text-[#D96B8A]" /> Thiết lập danh hiệu
-                            đôi (cần 2 bên đồng ý):
+                            quan hệ (cần 2 bên đồng ý):
                           </p>
-                          <div className="grid grid-cols-3 gap-1.5">
-                            {(
-                              ['companion', 'bestie', 'love'] as Exclude<RelationType, 'none'>[]
-                            ).map((relKey) => {
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {RELATION_ORDER.map((relKey) => {
                               const meta = RELATION_META[relKey];
                               const unlocked = b.streakDays >= meta.minDays;
                               const isCurrent = b.relationType === relKey;
@@ -738,7 +785,7 @@ export default function MenuDrawer({
                                   key={relKey}
                                   disabled={!unlocked || isCurrent}
                                   onClick={() => handleRequestRelation(b, relKey)}
-                                  className={`text-[10px] font-bold py-1.5 px-1 rounded-xl border-2 border-[#4A3F35] text-center ${
+                                  className={`text-[11px] font-bold py-1.5 px-2 rounded-xl border-2 border-[#4A3F35] flex items-center justify-between ${
                                     isCurrent
                                       ? 'bg-[#A7D58A]'
                                       : unlocked
@@ -746,7 +793,7 @@ export default function MenuDrawer({
                                         : 'bg-[#ECE7DD] opacity-60'
                                   }`}
                                 >
-                                  <span className="block">
+                                  <span>
                                     {meta.emoji} {meta.label}
                                   </span>
                                   <span className="text-[9px] text-[#6E5C4A]">
@@ -754,7 +801,7 @@ export default function MenuDrawer({
                                       ? '✓ Đang set'
                                       : unlocked
                                         ? 'Gửi mời'
-                                        : `🔒 ${meta.minDays} ngày`}
+                                        : `🔒 ${meta.minDays}d`}
                                   </span>
                                 </button>
                               );
@@ -887,14 +934,14 @@ export default function MenuDrawer({
                     <h3 className="font-hand text-xl font-bold text-[#4A3F35]">
                       {account.nickname}
                     </h3>
-                    {featuredBond && featuredBond.relationType !== 'none' && (
+                    {featuredBadge && (
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#4A3F35] ${
-                          RELATION_META[featuredBond.relationType].badgeBg
+                          RELATION_META[featuredBadge.relationType].badgeBg
                         }`}
                       >
-                        {RELATION_META[featuredBond.relationType].emoji}{' '}
-                        {RELATION_META[featuredBond.relationType].label}
+                        {RELATION_META[featuredBadge.relationType].emoji}{' '}
+                        {RELATION_META[featuredBadge.relationType].label}
                       </span>
                     )}
                   </div>
@@ -964,7 +1011,7 @@ export default function MenuDrawer({
                     <Users size={20} />
                   </div>
                   <div>
-                    <p className="font-hand text-lg font-bold">Chuỗi Đồng Hành & Set Love</p>
+                    <p className="font-hand text-lg font-bold">Chuỗi Đồng Hành & Tri Kỉ</p>
                     <p className="text-[11px] text-[#6E5C4A]">
                       Kết nối UID 2 chiều, giữ lửa xanh & set quan hệ đôi
                     </p>
@@ -1014,21 +1061,24 @@ export default function MenuDrawer({
   );
 }
 
-// ---------- Reusable Player Profile Card ----------
+// ---------- Reusable Player Profile Card (with Expandable "Tri kỉ" Section) ----------
 function PlayerCardView({
   player,
-  featuredBond,
   onCopyUid,
   onCustomize,
+  onSelectPartner,
 }: {
   player: PublicPlayerSummary;
-  featuredBond?: CompanionBond;
   onCopyUid: () => void;
   onCustomize?: () => void;
+  onSelectPartner?: (uid: string, nickname: string, avatarId: string) => void;
 }) {
+  const [triKiOpen, setTriKiOpen] = useState(false);
+
   const avatar = AVATAR_OPTIONS.find((a) => a.id === player.avatarId) ?? AVATAR_OPTIONS[0];
   const frame = FRAME_OPTIONS.find((f) => f.id === player.frameId) ?? FRAME_OPTIONS[0];
   const title = TITLE_OPTIONS.find((t) => t.id === player.titleId) ?? TITLE_OPTIONS[0];
+  const relations = player.relations ?? [];
 
   return (
     <section className="card-paper p-4 bg-[#FFFDF6] space-y-3">
@@ -1062,21 +1112,71 @@ function PlayerCardView({
         )}
       </div>
 
-      {/* Featured Companion / Set Love Badge */}
-      {featuredBond && featuredBond.relationType !== 'none' && featuredBond.partner && (
-        <div
-          className={`rounded-xl border-2 border-[#4A3F35] px-3 py-2 flex items-center justify-between ${
-            RELATION_META[featuredBond.relationType].badgeBg
-          }`}
+      {/* Mục nhỏ "Tri kỉ" công khai trên Hồ sơ — bấm vào hiện toàn bộ mối quan hệ đã set */}
+      <div className="rounded-xl border-2 border-[#4A3F35] bg-[#FFF6E5] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setTriKiOpen((v) => !v)}
+          className="w-full px-3 py-2 flex items-center justify-between text-left hover:bg-[#FCE8B8] transition-colors"
         >
-          <span className="text-xs font-bold">
-            {RELATION_META[featuredBond.relationType].emoji}{' '}
-            {RELATION_META[featuredBond.relationType].label} cùng{' '}
-            <b>{featuredBond.partner.nickname}</b>
-          </span>
-          <span className="text-xs font-hand font-bold">🔥 {featuredBond.streakDays} ngày</span>
-        </div>
-      )}
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-sm">✨</span>
+            <span className="font-hand text-base font-bold text-[#4A3F35]">Tri kỉ</span>
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#FFE08A] border border-[#4A3F35] text-[#4A3F35]">
+              {relations.length} mối quan hệ
+            </span>
+          </div>
+          <div className="flex items-center gap-1 text-xs font-bold text-[#6E5C4A] shrink-0">
+            <span>{triKiOpen ? 'Thu gọn' : 'Xem tất cả'}</span>
+            {triKiOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          </div>
+        </button>
+
+        {triKiOpen && (
+          <div className="px-3 pb-3 pt-1.5 border-t border-dashed border-[#C7B8A1] space-y-2 bg-[#FFFDF6]">
+            {relations.length === 0 ? (
+              <p className="text-[11px] text-[#8B7B6B] text-center py-2">
+                Chưa có mối quan hệ nào được thiết lập trên hồ sơ này.
+              </p>
+            ) : (
+              relations.map((rel) => {
+                const meta = RELATION_META[rel.relationType];
+                const pAvatar =
+                  AVATAR_OPTIONS.find((a) => a.id === rel.partnerAvatarId) ?? AVATAR_OPTIONS[0];
+                return (
+                  <button
+                    key={`${rel.partnerUid}-${rel.relationType}`}
+                    type="button"
+                    onClick={() =>
+                      onSelectPartner?.(rel.partnerUid, rel.partnerNickname, rel.partnerAvatarId)
+                    }
+                    className="w-full rounded-xl border border-[#4A3F35] bg-[#FFF9EC] px-2.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-[#FCE8B8]"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-8 h-8 rounded-full bg-[#FCE8B8] border border-[#4A3F35] flex items-center justify-center text-base shrink-0">
+                        {pAvatar.emoji}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold truncate text-[#4A3F35]">
+                          {rel.partnerNickname}
+                        </p>
+                        <span
+                          className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border border-[#4A3F35] mt-0.5 ${meta.badgeBg}`}
+                        >
+                          {meta.emoji} {meta.label}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="text-xs font-hand font-bold text-[#B05B3A] shrink-0">
+                      🔥 {rel.streakDays} ngày
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
 
       <div className="grid grid-cols-4 gap-1.5 text-center pt-1">
         <div className="rounded-xl border border-[#4A3F35] bg-[#D9F0C5] p-2">
