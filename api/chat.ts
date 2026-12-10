@@ -20,7 +20,7 @@ function cleanApiKey(raw: string): string {
   return raw.trim().replace(/^["']+|["']+$/g, '').trim();
 }
 
-async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 10000) {
+async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 12000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -34,13 +34,13 @@ function extractKeywords(question: string): string {
   const cleaned = question
     .replace(/[?!.,;:"'()[\]{}]/g, ' ')
     .replace(
-      /\b(xin chào|chào bạn|bạn ơi|cho tôi hỏi|cho mình hỏi|cho em hỏi|hãy giải thích|giải thích giúp|giải thích|cho biết|hỏi về|tìm hiểu về|tôi muốn biết|mình muốn biết|tôi cần|mình cần|cần làm gì để|làm gì để|cải thiện|là gì|là sao|như thế nào|như nào|thế nào|tại sao|vì sao|có phải không|có không|ở đâu|bao nhiêu|giúp mình|giúp tôi|với ạ|nhé|nha|ạ)\b/gi,
+      /\b(xin chào|chào bạn|chào|hello|hi|bạn ơi|hỗ trợ|giúp đỡ|cho tôi hỏi|cho mình hỏi|cho em hỏi|hãy giải thích|giải thích giúp|giải thích|cho biết|hỏi về|tìm hiểu về|tôi muốn biết|mình muốn biết|tôi cần|mình cần|cần làm gì để|làm gì để|cải thiện|là gì|là sao|như thế nào|như nào|thế nào|tại sao|vì sao|có phải không|có không|ở đâu|bao nhiêu|giúp mình|giúp tôi|với ạ|nhé|nha|ạ)\b/gi,
       ' ',
     )
     .replace(/\s+/g, ' ')
     .trim();
 
-  return cleaned.length >= 2 ? cleaned : '';
+  return cleaned.length >= 3 ? cleaned : '';
 }
 
 function buildSmartLinks(question: string, replyText: string, includeGoogleSearch: boolean): SourceItem[] {
@@ -118,7 +118,7 @@ function buildSmartLinks(question: string, replyText: string, includeGoogleSearc
 async function searchWikipediaVi(
   keywords: string,
 ): Promise<{ summary: string; title: string; url: string } | null> {
-  if (!keywords || keywords.length < 3) return null;
+  if (!keywords || keywords.length < 4) return null;
   try {
     const searchUrl = `https://vi.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
       keywords,
@@ -161,7 +161,7 @@ async function buildFallbackResponse(
   missingKey: boolean,
   errorDetail: string,
 ) {
-  const q = question.toLowerCase();
+  const q = question.toLowerCase().trim();
   const keywords = extractKeywords(question);
   const co2 = Number(co2Context?.co2Today ?? 0);
   const limit = Number(co2Context?.dailyLimit ?? 5.5);
@@ -172,7 +172,19 @@ async function buildFallbackResponse(
 
   let localReply = '';
 
-  if (q.includes('scope 3') || q.includes('esg') || q.includes('phạm vi 3') || q.includes('ghg')) {
+  if (
+    q === 'hỗ trợ' ||
+    q === 'xin chào' ||
+    q === 'chào' ||
+    q === 'hi' ||
+    q === 'hello' ||
+    q.includes('bạn làm được gì')
+  ) {
+    localReply =
+      `• Chào bạn! Mình có thể hỗ trợ bạn giải đáp mọi thắc mắc về sống xanh, giảm phát thải CO₂ và pháp luật môi trường Việt Nam.\n` +
+      `• Ví Xám của bạn hôm nay đang ở mức ${co2.toFixed(2)}/${limit}kg CO₂.\n` +
+      `• Bạn có thể hỏi thử: "Cách giảm Ví Xám CO2 nhanh nhất?", "Phân loại rác theo Luật BVMT 2020 như thế nào?" hoặc "Kiểm kê Scope 3 là gì?"`;
+  } else if (q.includes('scope 3') || q.includes('esg') || q.includes('phạm vi 3') || q.includes('ghg')) {
     localReply =
       '• Scope 3 (Phạm vi 3) theo tiêu chuẩn GHG Protocol là toàn bộ phát thải gián tiếp trong chuỗi giá trị (nhà cung cấp, vận chuyển hàng hóa, sử dụng và thải bỏ sản phẩm), thường chiếm 70–90% tổng lượng phát thải của doanh nghiệp.\n• Tại Việt Nam, Nghị định 06/2022/NĐ-CP và Thông tư 01/2022/TT-BTNMT hiện quy định kiểm kê bắt buộc chủ yếu tập trung vào Phạm vi 1 & 2 đối với các cơ sở phát thải lớn; Scope 3 chủ yếu áp dụng theo yêu cầu chuỗi cung ứng quốc tế (như CBAM của EU).';
   } else if (q.includes('rác') || q.includes('tái chế') || q.includes('nhựa') || q.includes('phân loại')) {
@@ -221,6 +233,31 @@ async function buildFallbackResponse(
 
   const sources = [...extraSources, ...buildSmartLinks(question, reply, true)];
   return { reply, sources };
+}
+
+async function discoverActiveGroqModels(apiKey: string): Promise<string[]> {
+  try {
+    const res = await fetchWithTimeout(
+      'https://api.groq.com/openai/v1/models',
+      {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${apiKey}` },
+      },
+      6000,
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const list = Array.isArray(data?.data) ? data.data : [];
+    const blocked = ['whisper', 'tts', 'orpheus', 'guard', 'safeguard', 'embed'];
+    return list
+      .map((m: any) => String(m?.id || ''))
+      .filter(
+        (id: string) =>
+          id.length > 0 && !blocked.some((word) => id.toLowerCase().includes(word)),
+      );
+  } catch {
+    return [];
+  }
 }
 
 async function callGroq(
@@ -358,21 +395,39 @@ export default async function handler(req: any, res: any) {
     let aiReply: string | null = null;
     const errors: string[] = [];
 
+    const preferredGroqModels = [
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+      'qwen/qwen3.8-27b',
+      'qwen/qwen3-32b',
+      'meta-llama/llama-4-scout-17b-16e-instruct',
+    ];
+
     for (const k of groqKeys) {
       if (aiReply) break;
-      const r1 = await callGroq(k, 'llama-3.3-70b-versatile', systemText, history, message);
-      if (r1.text) {
-        aiReply = r1.text;
-        break;
-      }
-      if (r1.error) errors.push(r1.error);
 
-      const r2 = await callGroq(k, 'llama-3.1-8b-instant', systemText, history, message);
-      if (r2.text) {
-        aiReply = r2.text;
-        break;
+      for (const model of preferredGroqModels) {
+        const r = await callGroq(k, model, systemText, history, message);
+        if (r.text) {
+          aiReply = r.text;
+          break;
+        }
+        if (r.error) errors.push(r.error);
       }
-      if (r2.error) errors.push(r2.error);
+
+      // Nếu tất cả model mặc định đều đổi tên, tự động lấy danh sách model trực tiếp từ tài khoản Groq
+      if (!aiReply) {
+        const liveModels = await discoverActiveGroqModels(k);
+        for (const model of liveModels.slice(0, 3)) {
+          if (preferredGroqModels.includes(model)) continue;
+          const r = await callGroq(k, model, systemText, history, message);
+          if (r.text) {
+            aiReply = r.text;
+            break;
+          }
+          if (r.error) errors.push(r.error);
+        }
+      }
     }
 
     for (const k of geminiKeys) {
@@ -384,7 +439,7 @@ export default async function handler(req: any, res: any) {
       }
       if (g1.error) errors.push(g1.error);
 
-      const g2 = await callGemini(k, 'gemini-2.0-flash', systemText, history, message);
+      const g2 = await callGemini(k, 'gemini-2.5-flash-lite', systemText, history, message);
       if (g2.text) {
         aiReply = g2.text;
         break;
