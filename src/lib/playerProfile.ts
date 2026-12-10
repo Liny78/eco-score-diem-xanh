@@ -19,7 +19,23 @@ export interface PlayerAccount {
   friends: string[];
 }
 
-export type RelationType = 'none' | 'companion' | 'bestie' | 'love';
+export type RelationType =
+  | 'none'
+  | 'companion'
+  | 'bestie'
+  | 'brother'
+  | 'sister'
+  | 'family'
+  | 'soulmate'
+  | 'love';
+
+export interface PublicRelationBadge {
+  partnerUid: string;
+  partnerNickname: string;
+  partnerAvatarId: string;
+  relationType: Exclude<RelationType, 'none'>;
+  streakDays: number;
+}
 
 export interface CompanionBond {
   id: string;
@@ -49,7 +65,18 @@ export interface PublicPlayerSummary {
   gameLevel: number;
   gameCoins: number;
   gameStars: number;
+  relations?: PublicRelationBadge[];
 }
+
+export const RELATION_ORDER: Exclude<RelationType, 'none'>[] = [
+  'companion',
+  'bestie',
+  'brother',
+  'sister',
+  'family',
+  'soulmate',
+  'love',
+];
 
 export const RELATION_META: Record<
   Exclude<RelationType, 'none'>,
@@ -66,6 +93,30 @@ export const RELATION_META: Record<
     emoji: '🤝',
     minDays: 3,
     badgeBg: 'bg-[#D9E8F5] text-[#264B6E]',
+  },
+  brother: {
+    label: 'Anh Em',
+    emoji: '🤜',
+    minDays: 3,
+    badgeBg: 'bg-[#E2ECFA] text-[#1E4273]',
+  },
+  sister: {
+    label: 'Chị Em',
+    emoji: '🌸',
+    minDays: 3,
+    badgeBg: 'bg-[#FCE4EC] text-[#88284B]',
+  },
+  family: {
+    label: 'Gia Đình',
+    emoji: '🏡',
+    minDays: 5,
+    badgeBg: 'bg-[#FFF0CC] text-[#7A5214]',
+  },
+  soulmate: {
+    label: 'Tri Kỉ',
+    emoji: '✨',
+    minDays: 7,
+    badgeBg: 'bg-[#EFE3FF] text-[#4C2B7A]',
   },
   love: {
     label: 'Set Love',
@@ -342,10 +393,53 @@ export async function fetchPlayerByUid(uid: string): Promise<PublicPlayerSummary
   try {
     const { data, error } = await supabase
       .from('player_profiles')
-      .select('uid, nickname, avatar_id, frame_id, title_id, bio, green_points, green_days, game_level, game_coins, game_stars')
+      .select(
+        'uid, nickname, avatar_id, frame_id, title_id, bio, green_points, green_days, game_level, game_coins, game_stars',
+      )
       .eq('uid', clean)
       .maybeSingle();
     if (error || !data) return null;
+
+    let relations: PublicRelationBadge[] = [];
+    try {
+      const { data: bonds } = await supabase
+        .from('companion_bonds')
+        .select('user_a, user_b, relation_type, streak_days')
+        .eq('status', 'active')
+        .neq('relation_type', 'none')
+        .or(`user_a.eq.${clean},user_b.eq.${clean}`);
+
+      if (bonds && bonds.length > 0) {
+        const partnerUids = bonds.map((b) => (b.user_a === clean ? b.user_b : b.user_a));
+        const { data: partners } = await supabase
+          .from('player_profiles')
+          .select('uid, nickname, avatar_id')
+          .in('uid', partnerUids);
+        const partnerInfo = new Map<string, { nickname: string; avatarId: string }>();
+        for (const p of partners ?? []) {
+          partnerInfo.set(p.uid, {
+            nickname: p.nickname,
+            avatarId: p.avatar_id || 'non_la',
+          });
+        }
+        relations = bonds
+          .filter((b) => b.relation_type && b.relation_type in RELATION_META)
+          .map((b) => {
+            const pUid = b.user_a === clean ? b.user_b : b.user_a;
+            const info = partnerInfo.get(pUid);
+            return {
+              partnerUid: pUid,
+              partnerNickname: info?.nickname || `Chủ Quán #${pUid.slice(-4)}`,
+              partnerAvatarId: info?.avatarId || 'non_la',
+              relationType: b.relation_type as Exclude<RelationType, 'none'>,
+              streakDays: b.streak_days ?? 0,
+            };
+          });
+      }
+    } catch {
+      // ignore relation fetch error
+    }
+
     return {
       uid: data.uid,
       nickname: data.nickname,
@@ -358,6 +452,7 @@ export async function fetchPlayerByUid(uid: string): Promise<PublicPlayerSummary
       gameLevel: data.game_level ?? 1,
       gameCoins: data.game_coins ?? 0,
       gameStars: data.game_stars ?? 0,
+      relations,
     };
   } catch {
     return null;
@@ -371,7 +466,9 @@ export async function fetchLeaderboard(
   try {
     let query = supabase
       .from('player_profiles')
-      .select('uid, nickname, avatar_id, frame_id, title_id, bio, green_points, green_days, game_level, game_coins, game_stars')
+      .select(
+        'uid, nickname, avatar_id, frame_id, title_id, bio, green_points, green_days, game_level, game_coins, game_stars',
+      )
       .order(metric, { ascending: false })
       .limit(30);
 
@@ -417,7 +514,9 @@ export async function fetchCompanionBonds(myUid: string): Promise<CompanionBond[
     if (partnerUids.length > 0) {
       const { data: profiles } = await supabase
         .from('player_profiles')
-        .select('uid, nickname, avatar_id, frame_id, title_id, bio, green_points, green_days, game_level, game_coins, game_stars')
+        .select(
+          'uid, nickname, avatar_id, frame_id, title_id, bio, green_points, green_days, game_level, game_coins, game_stars',
+        )
         .in('uid', partnerUids);
       for (const p of profiles ?? []) {
         partnerMap.set(p.uid, {
@@ -575,7 +674,7 @@ export async function respondSetRelation(
     })
     .eq('id', bond.id);
   if (error) return { ok: false, message: 'Có lỗi xảy ra!' };
-  return { ok: true, message: 'Chúc mừng hai bạn đã xác nhận quan hệ đôi thành công!' };
+  return { ok: true, message: 'Chúc mừng hai bạn đã xác nhận quan hệ thành công!' };
 }
 
 export async function recordCompanionGreenDay(myUid: string, settledDay: string): Promise<void> {
@@ -715,7 +814,6 @@ export function estimateActiveTravelCalories(
   weightKg?: number,
 ): { calories: number; usedMinutes: number; met: number; modeName: string } {
   const w = weightKg && weightKg > 0 ? weightKg : getBodyMetrics().weightKg;
-  // Nếu không nhập phút, ước tính tốc độ đi bộ/đạp xe trung bình ~6 km/h (10 phút/km)
   const usedMinutes =
     durationMinutes && durationMinutes > 0
       ? durationMinutes
