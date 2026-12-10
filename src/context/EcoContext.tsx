@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { supabase, today } from '@/lib/supabase';
-import { DEFAULT_GAME_STATE, FIXED_GAME_STATE_ID, type GameStateData } from '@/lib/gameTypes';
+import { DEFAULT_GAME_STATE, type GameStateData } from '@/lib/gameTypes';
 import { getDay, markCheckedIn } from '@/lib/history';
 import {
   getLocalAccount,
@@ -58,9 +58,9 @@ const EMPTY_PROFILE: EcoProfile = {
 };
 
 function getYesterdayStr(): string {
-  const d = new Date();
-  d.setDate(d.getDate() - 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const d = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
 }
 
 function isNetworkError(err: unknown): boolean {
@@ -97,6 +97,7 @@ export function EcoProvider({ children }: { children: ReactNode }) {
             const { data } = await supabase
               .from('eco_profile')
               .select('co2_today')
+              .eq('uid', currentAcc.uid)
               .eq('day', yesterdayStr)
               .maybeSingle();
             if (data && Number(data.co2_today) > 0) {
@@ -125,6 +126,7 @@ export function EcoProvider({ children }: { children: ReactNode }) {
         setAccount(nextAcc);
         await syncAccountToCloud(nextAcc);
 
+        // Chỉ giữ chuỗi khi đã Set Tri kỉ (2 bên đồng ý)
         if (passed) {
           await recordCompanionGreenDay(nextAcc.uid, yesterdayStr);
         }
@@ -134,7 +136,10 @@ export function EcoProvider({ children }: { children: ReactNode }) {
           try {
             await supabase
               .from('eco_profile')
-              .upsert({ day: todayStr, penalty_active: true }, { onConflict: 'day' });
+              .upsert(
+                { uid: currentAcc.uid, day: todayStr, penalty_active: true },
+                { onConflict: 'uid,day' },
+              );
           } catch {
             // ignore
           }
@@ -156,51 +161,55 @@ export function EcoProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const loadGame = useCallback(async () => {
+  // Tải Quán Ăn riêng theo đúng uid của người dùng
+  const loadGame = useCallback(async (targetUid: string) => {
     try {
-      const { data, error } = await supabase
-        .from('game_state')
-        .select('data')
-        .eq('id', FIXED_GAME_STATE_ID)
+      const { data } = await supabase
+        .from('player_profiles')
+        .select('game_data')
+        .eq('uid', targetUid)
         .maybeSingle();
-      if (error) throw error;
-      if (data?.data) {
-        setGame({ ...DEFAULT_GAME_STATE, ...(data.data as GameStateData) });
+      if (data?.game_data) {
+        setGame({ ...DEFAULT_GAME_STATE, ...(data.game_data as GameStateData) });
+        return;
       }
-    } catch (err) {
-      console.warn('game_state load skipped:', err);
+    } catch {
+      // ignore
     }
+    setGame(DEFAULT_GAME_STATE);
   }, []);
 
-  const loadProfile = useCallback(async () => {
+  // Tải Ví Xám riêng theo đúng (uid, today)
+  const loadProfile = useCallback(async (targetUid: string) => {
     const localDay = getDay(today());
     try {
       const { data, error } = await supabase
         .from('eco_profile')
         .select('co2_today, checked_in, penalty_active, game_coins, game_stars')
+        .eq('uid', targetUid)
         .eq('day', today())
         .maybeSingle();
       if (error) throw error;
       if (data) {
         setProfile({
           co2Today: Math.max(localDay.totalCo2, Number(data.co2_today) || 0),
-          checkedIn: data.checked_in,
-          penaltyActive: data.penalty_active,
+          checkedIn: Boolean(data.checked_in),
+          penaltyActive: Boolean(data.penalty_active),
           gameCoins: data.game_coins ?? 0,
           gameStars: data.game_stars ?? 0,
         });
       } else {
         setProfile({ ...EMPTY_PROFILE, co2Today: localDay.totalCo2 });
       }
-    } catch (err) {
-      console.warn('eco_profile load skipped:', err);
+    } catch {
       setProfile({ ...EMPTY_PROFILE, co2Today: localDay.totalCo2 });
     }
   }, []);
 
   const refresh = useCallback(async () => {
-    await Promise.all([loadProfile(), loadGame()]);
     const initialAcc = getLocalAccount();
+    setAccount(initialAcc);
+    await Promise.all([loadProfile(initialAcc.uid), loadGame(initialAcc.uid)]);
     const settledAcc = await runMidnightAutoSettle(initialAcc);
     await syncAccountToCloud(settledAcc);
     setLoaded(true);
@@ -210,12 +219,11 @@ export function EcoProvider({ children }: { children: ReactNode }) {
     refresh().catch(() => setLoaded(true));
   }, [refresh]);
 
-  // Kiểm tra tự động qua 00:00 mỗi 10 giây khi người dùng đang mở app
   useEffect(() => {
     const timer = setInterval(() => {
       const currentToday = today();
       if (account.lastSettledDay && account.lastSettledDay !== currentToday) {
-        loadProfile()
+        loadProfile(account.uid)
           .then(() => runMidnightAutoSettle(account))
           .catch(() => {});
       }
@@ -231,15 +239,15 @@ export function EcoProvider({ children }: { children: ReactNode }) {
         const { error } = await supabase
           .from('eco_profile')
           .upsert(
-            { day: today(), co2_today: nextCo2 },
-            { onConflict: 'day' },
+            { uid: account.uid, day: today(), co2_today: nextCo2 },
+            { onConflict: 'uid,day' },
           );
         if (error) throw error;
       } catch (err) {
         if (!isNetworkError(err)) console.error(err);
       }
     },
-    [profile.co2Today],
+    [profile.co2Today, account.uid],
   );
 
   const saveGame = useCallback(
@@ -256,19 +264,6 @@ export function EcoProvider({ children }: { children: ReactNode }) {
         syncAccountToCloud(updatedAcc, next);
         return updatedAcc;
       });
-      try {
-        const { error } = await supabase.from('game_state').upsert(
-          {
-            id: FIXED_GAME_STATE_ID,
-            data: next,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'id' },
-        );
-        if (error) throw error;
-      } catch (err) {
-        if (!isNetworkError(err)) console.error(err);
-      }
     },
     [],
   );
@@ -281,10 +276,12 @@ export function EcoProvider({ children }: { children: ReactNode }) {
         setGame(mergedGame);
         await syncAccountToCloud(next, mergedGame);
       } else {
+        await loadGame(next.uid);
         await syncAccountToCloud(next);
       }
+      await loadProfile(next.uid);
     },
-    [],
+    [loadGame, loadProfile],
   );
 
   const dismissSettlementNotice = useCallback(() => {
