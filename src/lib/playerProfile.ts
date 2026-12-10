@@ -503,8 +503,10 @@ function sortPair(uid1: string, uid2: string): [string, string] {
   return uid1 < uid2 ? [uid1, uid2] : [uid2, uid1];
 }
 
-async function fetchProfilesMap(uids: string[]): Promise> {
-  const map = new Map<string, PublicPlayerSummary>();
+async function fetchProfilesMap(
+  uids: string[],
+): Promise<Record<string, PublicPlayerSummary>> {
+  const map: Record<string, PublicPlayerSummary> = {};
   if (uids.length === 0) return map;
   const { data } = await supabase
     .from('player_profiles')
@@ -513,7 +515,7 @@ async function fetchProfilesMap(uids: string[]): Promise> {
     )
     .in('uid', uids);
   for (const p of data ?? []) {
-    map.set(p.uid, {
+    map[p.uid] = {
       uid: p.uid,
       nickname: p.nickname,
       avatarId: p.avatar_id || 'non_la',
@@ -525,7 +527,7 @@ async function fetchProfilesMap(uids: string[]): Promise> {
       gameLevel: p.game_level ?? 1,
       gameCoins: p.game_coins ?? 0,
       gameStars: p.game_stars ?? 0,
-    });
+    };
   }
   return map;
 }
@@ -552,7 +554,7 @@ export async function fetchFriendConnections(myUid: string): Promise<FriendConne
         userB: r.user_b,
         requesterUid: r.requester_uid,
         status: r.status as 'pending' | 'active',
-        partner: partnerMap.get(partnerUid),
+        partner: partnerMap[partnerUid],
       };
     });
   } catch {
@@ -650,7 +652,7 @@ export async function fetchCompanionBonds(myUid: string): Promise<CompanionBond[
         relationType: (r.relation_type || 'companion') as RelationType,
         pendingRelation: (r.pending_relation || 'none') as RelationType,
         relationRequester: r.relation_requester ?? null,
-        partner: partnerMap.get(partnerUid),
+        partner: partnerMap[partnerUid],
       };
     });
   } catch {
