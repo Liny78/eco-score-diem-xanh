@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bike,
   UtensilsCrossed,
@@ -11,17 +11,29 @@ import {
   Trash2,
   X,
   ChevronDown,
+  ChevronUp,
   Info,
+  Home,
+  Plus,
+  Minus,
+  Users,
 } from 'lucide-react';
 import { useEco } from '@/context/EcoContext';
 import { today } from '@/lib/supabase';
 import {
   TRANSPORT_MODES,
   TRANSPORT_BY_ID,
-  FOOD_ITEMS,
-  APPLIANCES,
   DAILY_LIMIT_KG,
   SOFT_LIMIT_KG,
+  GRID_FACTOR,
+  WATER_FACTOR,
+  calcTransportKg,
+  calcDailyUtilityKg,
+  resolveHomeUtility,
+  createDefaultHome,
+  type HouseholdUnit,
+  type UtilityInputMode,
+  type UtilityMonthlySnapshot,
 } from '@/data/constants';
 import {
   addEntry,
@@ -29,7 +41,14 @@ import {
   getDay,
   seedSampleHistory,
   getRange,
+  getMonthlySummary,
+  getHomes,
+  saveHomes,
+  getEffectiveUtilitySnapshot,
+  applyUtilityBaseToDay,
+  uid,
   type DayRecord,
+  type MonthSummary,
 } from '@/lib/history';
 import {
   getBodyMetrics,
@@ -38,27 +57,64 @@ import {
   removeSyncedHealthLogByWalletEntry,
 } from '@/lib/playerProfile';
 
-type Unit = 'lang' | 'gram';
+function formatMonthLabel(monthKey: string): string {
+  const [y, m] = monthKey.split('-');
+  return y && m ? `Tháng ${m}/${y}` : monthKey;
+}
+
+function formatModesUsed(modes: UtilityInputMode[]): string {
+  if (modes.length === 2) return 'Tiền & chỉ số';
+  if (modes[0] === 'meter') return 'Theo kWh / m³';
+  if (modes[0] === 'bill') return 'Theo tiền tháng';
+  return 'Chưa có';
+}
 
 export default function WalletPage() {
-  const { profile, account, addCo2, settlementNotice, dismissSettlementNotice } = useEco();
+  const { profile, account, loaded, addCo2, settlementNotice, dismissSettlementNotice } = useEco();
+  const todayStr = today();
+  const currentMonth = todayStr.slice(0, 7);
+
   const [selectedMode, setSelectedMode] = useState(TRANSPORT_MODES[0].id);
   const [km, setKm] = useState('');
   const [travelMinutes, setTravelMinutes] = useState('');
-  const [selectedFood, setSelectedFood] = useState(FOOD_ITEMS[0].id);
-  const [foodQty, setFoodQty] = useState('');
-  const [foodUnit, setFoodUnit] = useState<Unit>('lang');
-  const [selectedAppliance, setSelectedAppliance] = useState(APPLIANCES[0].id);
-  const [hours, setHours] = useState('');
+  const [passengers, setPassengers] = useState(1);
+
+  const [homesDraft, setHomesDraft] = useState<HouseholdUnit[]>(() => getHomes());
+  const [utilitySnap, setUtilitySnap] = useState<UtilityMonthlySnapshot | null>(() =>
+    getEffectiveUtilitySnapshot(todayStr),
+  );
+  const [utilityExpanded, setUtilityExpanded] = useState(() => {
+    const snap = getEffectiveUtilitySnapshot(todayStr);
+    return !snap || snap.dailyKgPerPerson <= 0;
+  });
+
   const [toast, setToast] = useState<string | null>(null);
-  const [todayEntries, setTodayEntries] = useState<DayRecord>(() => getDay(today()));
+  const [todayEntries, setTodayEntries] = useState<DayRecord>(() => getDay(todayStr));
   const [historyOpen, setHistoryOpen] = useState(false);
   const [nowTs, setNowTs] = useState(Date.now());
+  const utilitySectionRef = useRef<HTMLElement>(null);
 
+  // Nạp lại dữ liệu máy khi mở trang hoặc đổi tài khoản
   useEffect(() => {
     seedSampleHistory();
-    setTodayEntries(getDay(today()));
-  }, []);
+    const initialSnap = getEffectiveUtilitySnapshot(todayStr);
+    setHomesDraft(getHomes());
+    setUtilitySnap(initialSnap);
+    setUtilityExpanded(!initialSnap || initialSnap.dailyKgPerPerson <= 0);
+    setTodayEntries(getDay(todayStr));
+  }, [account.uid, todayStr]);
+
+  // Chờ EcoContext tải xong mới tự gắn dòng nền điện/nước hôm nay (tránh ghi đè lúc mạng chậm)
+  useEffect(() => {
+    if (!loaded) return;
+    const { record, deltaKg, snapshot } = applyUtilityBaseToDay(todayStr);
+    setTodayEntries(record);
+    setUtilitySnap(snapshot);
+    if (Math.abs(deltaKg) > 0.0001) {
+      void addCo2(deltaKg);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, account.uid, todayStr]);
 
   useEffect(() => {
     const timer = setInterval(() => setNowTs(Date.now()), 1000);
@@ -72,8 +128,9 @@ export default function WalletPage() {
     setTimeout(() => setToast(null), 2600);
   };
 
-  const selectedTransportMode = TRANSPORT_BY_ID[selectedMode];
-  const isActiveTransport = selectedTransportMode.gramsPerKm === 0;
+  const selectedTransportMode = TRANSPORT_BY_ID[selectedMode] ?? TRANSPORT_MODES[0];
+  const isActiveTransport = Boolean(selectedTransportMode.showDuration);
+  const canShareRide = Boolean(selectedTransportMode.canShare);
 
   const travelCaloriePreview = useMemo(() => {
     if (!isActiveTransport) return null;
@@ -87,19 +144,14 @@ export default function WalletPage() {
     };
   }, [isActiveTransport, km, travelMinutes]);
 
-  const selectedFoodItem = FOOD_ITEMS.find((f) => f.id === selectedFood)!;
-  const selectedApplianceItem = APPLIANCES.find((a) => a.id === selectedAppliance)!;
+  const travelCo2Preview = useMemo(() => {
+    if (isActiveTransport) return 0;
+    const kmNum = parseFloat(km) || 0;
+    if (kmNum <= 0) return 0;
+    return calcTransportKg(selectedMode, kmNum, canShareRide ? passengers : 1);
+  }, [isActiveTransport, km, selectedMode, canShareRide, passengers]);
 
-  const foodCo2Preview = useMemo(() => {
-    const q = parseFloat(foodQty) || 0;
-    const grams = foodUnit === 'lang' ? q * 100 : q;
-    return (grams / 100) * selectedFoodItem.kgPerLang;
-  }, [foodQty, foodUnit, selectedFoodItem]);
-
-  const powerCo2Preview = useMemo(() => {
-    const h = parseFloat(hours) || 0;
-    return h * selectedApplianceItem.kgPerHour;
-  }, [hours, selectedApplianceItem]);
+  const utilityPreviewDailyKg = useMemo(() => calcDailyUtilityKg(homesDraft), [homesDraft]);
 
   const addTravel = async () => {
     const kmNum = parseFloat(km);
@@ -107,16 +159,24 @@ export default function WalletPage() {
       flash('Hãy nhập số km hợp lệ nhé!');
       return;
     }
+    const mode = selectedTransportMode;
     const minNum = parseFloat(travelMinutes);
-    const hasValidMin = Number.isFinite(minNum) && minNum > 0;
-    const mode = TRANSPORT_BY_ID[selectedMode];
-    const kg = (kmNum * mode.gramsPerKm) / 1000;
+    const hasValidMin = Boolean(mode.showDuration) && Number.isFinite(minNum) && minNum > 0;
+    const usedPassengers = mode.canShare ? Math.max(1, Math.round(passengers || 1)) : 1;
+    const kg = Math.round(calcTransportKg(mode.id, kmNum, usedPassengers) * 1000) / 1000;
+
+    const labelParts = [`${kmNum}km`];
+    if (hasValidMin) labelParts.push(`${minNum} phút`);
+    if (mode.canShare && usedPassengers > 1) labelParts.push(`chia ${usedPassengers} người`);
 
     await addCo2(kg);
-    const updatedDay = addEntry(today(), {
+    const updatedDay = addEntry(todayStr, {
       kind: 'travel',
-      label: hasValidMin ? `${kmNum}km · ${minNum} phút` : `${kmNum}km`,
+      label: labelParts.join(' · '),
       detail: mode.label,
+      qty: kmNum,
+      passengers: mode.canShare ? usedPassengers : undefined,
+      durationMin: hasValidMin ? minNum : undefined,
       co2Kg: kg,
     });
     setTodayEntries(updatedDay);
@@ -138,53 +198,52 @@ export default function WalletPage() {
 
     setKm('');
     setTravelMinutes('');
-    flash(`+${kg.toFixed(2)}kg CO2 vào Ví Xám từ ${mode.label}`);
+    if (mode.canShare) setPassengers(1);
+    flash(
+      `+${kg.toFixed(2)}kg CO2 vào Ví Xám từ ${mode.label}${
+        usedPassengers > 1 ? ` (chia ${usedPassengers} người)` : ''
+      }`,
+    );
   };
 
-  const addFood = async () => {
-    const q = parseFloat(foodQty);
-    if (!q || q <= 0) {
-      flash('Hãy nhập khối lượng hợp lệ nhé!');
-      return;
-    }
-    const grams = foodUnit === 'lang' ? q * 100 : q;
-    const kg = (grams / 100) * selectedFoodItem.kgPerLang;
-    await addCo2(kg);
-    setTodayEntries(
-      addEntry(today(), {
-        kind: 'meal',
-        label: foodUnit === 'lang' ? `${q} lạng` : `${q}g`,
-        detail: selectedFoodItem.label,
-        co2Kg: kg,
-      }),
-    );
-    setFoodQty('');
-    flash(`${selectedFoodItem.emoji} ${selectedFoodItem.label}: +${kg.toFixed(2)}kg CO2`);
+  const updateHome = (id: string, patch: Partial<HouseholdUnit>) => {
+    setHomesDraft((prev) => prev.map((h) => (h.id === id ? { ...h, ...patch } : h)));
   };
 
-  const addPower = async () => {
-    const h = parseFloat(hours);
-    if (!h || h <= 0) {
-      flash('Hãy nhập số giờ hợp lệ nhé!');
-      return;
+  const addHome = () => {
+    setHomesDraft((prev) => [...prev, createDefaultHome(`home-${uid()}`, `Nhà ${prev.length + 1}`)]);
+  };
+
+  const removeHome = (id: string) => {
+    setHomesDraft((prev) => (prev.length > 1 ? prev.filter((h) => h.id !== id) : prev));
+  };
+
+  const handleSaveHomes = async () => {
+    const savedSnap = saveHomes(homesDraft, currentMonth);
+    const { record, deltaKg } = applyUtilityBaseToDay(todayStr);
+    if (Math.abs(deltaKg) > 0.0001) {
+      await addCo2(deltaKg);
     }
-    const kg = h * selectedApplianceItem.kgPerHour;
-    await addCo2(kg);
-    setTodayEntries(
-      addEntry(today(), {
-        kind: 'power',
-        label: `${h} giờ`,
-        detail: selectedApplianceItem.label,
-        co2Kg: kg,
-      }),
+    setTodayEntries(record);
+    setUtilitySnap(savedSnap);
+    setUtilityExpanded(false);
+    flash(
+      savedSnap.dailyKgPerPerson > 0
+        ? `🏠 Đã lưu nền điện & nước ${formatMonthLabel(currentMonth)}: ~${savedSnap.dailyKgPerPerson.toFixed(2)} kg CO₂/người/ngày`
+        : `Đã lưu & tạm tắt nền điện & nước cho ${formatMonthLabel(currentMonth)}`,
     );
-    setHours('');
-    flash(`${selectedApplianceItem.emoji} ${selectedApplianceItem.label}: +${kg.toFixed(2)}kg CO2`);
+  };
+
+  const openUtilityEditor = () => {
+    setUtilityExpanded(true);
+    setTimeout(() => {
+      utilitySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
   };
 
   const deleteEntry = async (entryId: string, co2Kg: number) => {
     await addCo2(-co2Kg);
-    setTodayEntries(removeEntry(today(), entryId));
+    setTodayEntries(removeEntry(todayStr, entryId));
     removeSyncedHealthLogByWalletEntry(entryId);
     flash('Đã xóa mục nhập sai');
   };
@@ -199,7 +258,7 @@ export default function WalletPage() {
   const countdown = `${String(hrsLeft).padStart(2, '0')}:${String(minLeft).padStart(2, '0')}:${String(secLeft).padStart(2, '0')}`;
 
   return (
-    <div className="px-4 pt-6 space-y-5">
+    <div className="px-4 pt-6 pb-4 space-y-5">
       <header className="text-center">
         <h1 className="font-hand text-3xl font-bold text-[#4A3F35]">
           🌫️ Ví Xám của bạn
@@ -264,9 +323,13 @@ export default function WalletPage() {
       </section>
 
       {/* Today log */}
-      <TodayLogSection record={todayEntries} onDelete={deleteEntry} />
+      <TodayLogSection
+        record={todayEntries}
+        onDelete={deleteEntry}
+        onEditUtility={openUtilityEditor}
+      />
 
-      {/* Travel input */}
+      {/* Travel input (đã gộp ô tô điện, thêm chia người đi chung, ẩn phút nếu không đi bộ/đạp xe) */}
       <section className="card-paper p-4 space-y-3">
         <h2 className="font-hand text-xl font-bold flex items-center gap-2">
           <Bike size={20} /> Quãng đường hôm nay
@@ -275,22 +338,28 @@ export default function WalletPage() {
           {TRANSPORT_MODES.map((m) => (
             <button
               key={m.id}
-              onClick={() => setSelectedMode(m.id)}
+              onClick={() => {
+                setSelectedMode(m.id);
+                if (!m.canShare) setPassengers(1);
+              }}
               className={`text-left text-xs px-2.5 py-2 rounded-xl border-2 border-[#4A3F35] transition-all ${
+                m.id === 'walk' ? 'col-span-2' : ''
+              } ${
                 selectedMode === m.id
                   ? 'bg-[#A7D58A] shadow-[2px_3px_0_rgba(74,63,53,0.9)]'
                   : 'bg-[#FFF3DC] opacity-75 hover:opacity-100'
               }`}
             >
               <span className="mr-1">{m.emoji}</span>
-              {m.label}
+              <span className="font-bold">{m.label}</span>
               <span className="block text-[10px] font-bold text-[#6E5C4A]">
-                {m.gramsPerKm}g CO2/km
+                {m.gramsPerKm}g CO2/km{m.canShare ? ' · chia theo số người trên xe' : ''}
               </span>
             </button>
           ))}
         </div>
-        <div className="flex gap-2">
+
+        <div className="flex gap-2 items-center">
           <input
             type="number"
             inputMode="decimal"
@@ -299,161 +368,411 @@ export default function WalletPage() {
             value={km}
             onChange={(e) => setKm(e.target.value)}
             placeholder="Số km..."
-            className="w-28 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-3 py-2 text-sm outline-none focus:shadow-[2px_3px_0_rgba(74,63,53,0.9)] transition-shadow"
+            className={`${
+              isActiveTransport ? 'w-28' : 'flex-1 min-w-0'
+            } rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-3 py-2 text-sm outline-none focus:shadow-[2px_3px_0_rgba(74,63,53,0.9)] transition-shadow`}
           />
-          <input
-            type="number"
-            inputMode="numeric"
-            min="0"
-            step="1"
-            value={travelMinutes}
-            onChange={(e) => setTravelMinutes(e.target.value)}
-            placeholder="Thời gian (phút)"
-            className="flex-1 min-w-0 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-3 py-2 text-sm outline-none focus:shadow-[2px_3px_0_rgba(74,63,53,0.9)] transition-shadow"
-          />
+
+          {isActiveTransport && (
+            <input
+              type="number"
+              inputMode="numeric"
+              min="0"
+              step="1"
+              value={travelMinutes}
+              onChange={(e) => setTravelMinutes(e.target.value)}
+              placeholder="Thời gian (phút)"
+              className="flex-1 min-w-0 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-3 py-2 text-sm outline-none focus:shadow-[2px_3px_0_rgba(74,63,53,0.9)] transition-shadow"
+            />
+          )}
+
+          {canShareRide && (
+            <div
+              className="flex items-center gap-1 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-1.5 py-1 shrink-0"
+              title="Số người cùng ngồi trên xe"
+            >
+              <Users size={13} className="text-[#6E5C4A] ml-0.5" />
+              <button
+                type="button"
+                onClick={() => setPassengers((p) => Math.max(1, p - 1))}
+                className="w-6 h-6 rounded-lg bg-[#FFF3DC] border border-[#4A3F35] flex items-center justify-center"
+                aria-label="Giảm số người"
+              >
+                <Minus size={12} />
+              </button>
+              <span className="w-5 text-center text-xs font-bold">{passengers}</span>
+              <button
+                type="button"
+                onClick={() => setPassengers((p) => Math.min(20, p + 1))}
+                className="w-6 h-6 rounded-lg bg-[#FFF3DC] border border-[#4A3F35] flex items-center justify-center"
+                aria-label="Tăng số người"
+              >
+                <Plus size={12} />
+              </button>
+            </div>
+          )}
+
           <button
             onClick={addTravel}
-            className="btn-sketch bg-[#F5C97B] font-hand font-bold text-base px-4 shrink-0"
+            className="btn-sketch bg-[#F5C97B] font-hand font-bold text-base px-4 py-1.5 shrink-0"
           >
             Thêm
           </button>
         </div>
+
         {travelCaloriePreview && (
           <p className="text-[11px] bg-[#E8F5DF] border border-[#4A3F35] rounded-xl px-2.5 py-1.5 text-[#2F5E24] font-bold text-center">
             💚 Tự động đồng bộ sang Sức khỏe: ~{travelCaloriePreview.calories.toFixed(0)} kcal (
             {travelCaloriePreview.usedMinutes} phút · {travelCaloriePreview.weightKg}kg)
           </p>
         )}
-      </section>
 
-      {/* Food input */}
-      <section className="card-paper p-4 space-y-3">
-        <h2 className="font-hand text-xl font-bold flex items-center gap-2">
-          <UtensilsCrossed size={20} /> Ăn uống hôm nay
-        </h2>
-        <div className="grid grid-cols-2 gap-2">
-          {FOOD_ITEMS.map((f) => (
-            <button
-              key={f.id}
-              onClick={() => setSelectedFood(f.id)}
-              className={`text-left text-xs px-2.5 py-2 rounded-xl border-2 border-[#4A3F35] transition-all ${
-                selectedFood === f.id
-                  ? 'bg-[#A7D58A] shadow-[2px_3px_0_rgba(74,63,53,0.9)]'
-                  : 'bg-[#FFF3DC] opacity-75 hover:opacity-100'
-              }`}
-            >
-              <span className="mr-1">{f.emoji}</span>
-              {f.label}
-              <span className="block text-[10px] font-bold text-[#6E5C4A]">
-                {f.kgPerLang}kg CO2/lạng
-              </span>
-            </button>
-          ))}
-        </div>
-        <div className="flex gap-2">
-          <input
-            type="number"
-            inputMode="decimal"
-            min="0"
-            step="0.1"
-            value={foodQty}
-            onChange={(e) => setFoodQty(e.target.value)}
-            placeholder={`Nhập số ${foodUnit === 'lang' ? 'lạng' : 'gram'}...`}
-            className="flex-1 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-3 py-2 text-sm outline-none"
-          />
-          <button
-            onClick={() => setFoodUnit((u) => (u === 'lang' ? 'gram' : 'lang'))}
-            className="btn-sketch bg-[#D9E8F5] text-xs font-bold px-3 whitespace-nowrap"
-          >
-            {foodUnit === 'lang' ? 'Lạng (100g)' : 'Gram (g)'}{' '}
-            <ChevronDown size={12} className="inline" />
-          </button>
-        </div>
-        <div className="flex gap-2">
-          {[1, 2, 3].map((n) => (
-            <button
-              key={n}
-              onClick={() => setFoodQty(String(n))}
-              className="btn-sketch flex-1 bg-[#FCE8B8] font-hand font-bold text-sm py-1.5"
-            >
-              {n} lạng
-            </button>
-          ))}
-          <button
-            onClick={addFood}
-            className="btn-sketch flex-1 bg-[#F5C97B] font-hand font-bold text-sm py-1.5"
-          >
-            Thêm
-          </button>
-        </div>
-        {foodCo2Preview > 0 && (
+        {!isActiveTransport && travelCo2Preview > 0 && (
           <p className="text-[11px] text-[#6E5C4A] font-bold text-center">
-            = {foodCo2Preview.toFixed(2)} kg CO2
+            = {travelCo2Preview.toFixed(2)} kg CO₂ của bạn
+            {canShareRide && passengers > 1 ? ` (đã chia đều ${passengers} người trên xe)` : ''}
+          </p>
+        )}
+
+        {!isActiveTransport && !canShareRide && (
+          <p className="text-[10px] text-[#8B7B6B] text-center">
+            Hệ số xe buýt đã tính sẵn cho 1 hành khách/km nên không cần chia số người.
           </p>
         )}
       </section>
 
-      {/* Electricity input */}
-      <section className="card-paper p-4 space-y-3">
-        <h2 className="font-hand text-xl font-bold flex items-center gap-2">
-          <Plug size={20} /> Điện & Điều hòa hôm nay
-        </h2>
-        <p className="text-[11px] text-[#8B7B6B] -mt-1">
-          Hệ số lưới điện Việt Nam: 0,6187 kg CO2/kWh
-        </p>
-        <div className="grid grid-cols-2 gap-2">
-          {APPLIANCES.map((a) => (
-            <button
-              key={a.id}
-              onClick={() => setSelectedAppliance(a.id)}
-              className={`text-left text-xs px-2.5 py-2 rounded-xl border-2 border-[#4A3F35] transition-all ${
-                selectedAppliance === a.id
-                  ? 'bg-[#A7D58A] shadow-[2px_3px_0_rgba(74,63,53,0.9)]'
-                  : 'bg-[#FFF3DC] opacity-75 hover:opacity-100'
-              }`}
-            >
-              <span className="mr-1">{a.emoji}</span>
-              {a.label}
-              <span className="block text-[10px] font-bold text-[#6E5C4A]">
-                {a.kgPerHour}kg CO2/giờ
-              </span>
-            </button>
-          ))}
-        </div>
-        <div className="flex gap-2">
-          <input
-            type="number"
-            inputMode="decimal"
-            min="0"
-            step="0.1"
-            value={hours}
-            onChange={(e) => setHours(e.target.value)}
-            placeholder="Nhập số giờ sử dụng..."
-            className="flex-1 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-3 py-2 text-sm outline-none"
-          />
-        </div>
-        <div className="flex gap-2">
-          {[1, 3, 8].map((n) => (
-            <button
-              key={n}
-              onClick={() => setHours(String(n))}
-              className="btn-sketch flex-1 bg-[#D9E8F5] font-hand font-bold text-sm py-1.5"
-            >
-              {n} giờ
-            </button>
-          ))}
+      {/* Electricity & Water monthly base load (2 flexible input modes + multiple homes) */}
+      <section ref={utilitySectionRef} className="card-paper p-4 space-y-3">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="font-hand text-xl font-bold flex items-center gap-2">
+              <Plug size={20} /> Điện & Nước (hóa đơn tháng)
+            </h2>
+            <p className="text-[11px] text-[#8B7B6B] mt-0.5">
+              Nhập 1 lần dùng cả tháng (gồm sẵn tủ lạnh 24h, đèn, nước nóng...). Lưới điện VN:{' '}
+              {GRID_FACTOR} kg/kWh · Nước: {WATER_FACTOR} kg/m³.
+            </p>
+          </div>
           <button
-            onClick={addPower}
-            className="btn-sketch flex-1 bg-[#F5C97B] font-hand font-bold text-sm py-1.5"
+            type="button"
+            onClick={() => setUtilityExpanded((e) => !e)}
+            className="btn-sketch bg-[#FFF3DC] text-xs font-bold px-2.5 py-1 shrink-0 flex items-center gap-1"
           >
-            Thêm
+            {utilityExpanded ? (
+              <>
+                Thu gọn <ChevronUp size={13} />
+              </>
+            ) : (
+              <>
+                Sửa <ChevronDown size={13} />
+              </>
+            )}
           </button>
         </div>
-        {powerCo2Preview > 0 && (
-          <p className="text-[11px] text-[#6E5C4A] font-bold text-center">
-            = {powerCo2Preview.toFixed(2)} kg CO2
-          </p>
+
+        {/* Tóm tắt nền điện/nước hiện tại */}
+        <div className="rounded-xl border-2 border-[#4A3F35] bg-[#E8F5DF] px-3 py-2 text-xs flex items-center justify-between gap-2">
+          <div>
+            <p className="font-bold text-[#2F5E24]">
+              {utilitySnap && utilitySnap.dailyKgPerPerson > 0
+                ? `Nền tự động: ~${utilitySnap.dailyKgPerPerson.toFixed(2)} kg CO₂/người/ngày`
+                : 'Chưa thiết lập hóa đơn tháng'}
+            </p>
+            {utilitySnap && utilitySnap.dailyKgPerPerson > 0 && (
+              <p className="text-[10px] text-[#4A7B3A] mt-0.5">
+                {formatMonthLabel(utilitySnap.month)} · {utilitySnap.homesCount} nhà ·{' '}
+                {formatModesUsed(utilitySnap.modesUsed)} ·{' '}
+                {utilitySnap.kwhPerPersonPerMonth} kWh & {utilitySnap.waterM3PerPersonPerMonth} m³
+                /người/tháng
+              </p>
+            )}
+          </div>
+          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FFF9EC] border border-[#4A3F35] shrink-0">
+            {formatMonthLabel(currentMonth)}
+          </span>
+        </div>
+
+        {utilityExpanded && (
+          <div className="space-y-3 pt-1">
+            <p className="text-[11px] text-[#6E5C4A] bg-[#FCE8B8]/70 border border-[#D9C8A9] rounded-xl px-2.5 py-1.5 leading-relaxed">
+              Tháng này nhập <b>tiền + đơn giá</b>, tháng sau đổi sang <b>chỉ số kWh / m³</b> hoàn
+              toàn không làm mất hay lệch dữ liệu các tháng trước!
+            </p>
+
+            {homesDraft.map((home, idx) => {
+              const resolved = resolveHomeUtility(home);
+              const missingElecPrice =
+                home.inputMode === 'bill' && home.elecBillVnd > 0 && home.elecUnitPrice <= 0;
+              const missingWaterPrice =
+                home.inputMode === 'bill' && home.waterBillVnd > 0 && home.waterUnitPrice <= 0;
+
+              return (
+                <div
+                  key={home.id}
+                  className="rounded-xl border-2 border-[#4A3F35] bg-[#FFF3DC] p-3 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                      <Home size={15} className="text-[#B07B3A] shrink-0" />
+                      <input
+                        type="text"
+                        value={home.name}
+                        onChange={(e) => updateHome(home.id, { name: e.target.value })}
+                        placeholder={`Nhà ${idx + 1}`}
+                        className="w-full bg-transparent border-b border-dashed border-[#4A3F35] text-sm font-bold outline-none px-0.5"
+                      />
+                    </div>
+                    {homesDraft.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeHome(home.id)}
+                        className="text-[#B05B3A] opacity-75 hover:opacity-100 shrink-0"
+                        aria-label="Xóa nơi ở"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Chuyển linh hoạt giữa 2 chế độ nhập */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'bill', label: 'Nhập tiền tháng (đ)' },
+                        { id: 'meter', label: 'Nhập chỉ số (kWh / m³)' },
+                      ] as { id: UtilityInputMode; label: string }[]
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateHome(home.id, { inputMode: opt.id })}
+                        className={`text-[11px] font-bold py-1.5 px-2 rounded-xl border-2 border-[#4A3F35] transition-all ${
+                          home.inputMode === opt.id
+                            ? 'bg-[#F5C97B] shadow-[2px_2px_0_rgba(74,63,53,0.9)]'
+                            : 'bg-[#FFFDF6] opacity-75'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {home.inputMode === 'bill' ? (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        <label>
+                          <span className="text-[10px] font-bold text-[#6E5C4A]">
+                            Tiền điện/tháng (đ)
+                          </span>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            value={home.elecBillVnd || ''}
+                            onChange={(e) =>
+                              updateHome(home.id, {
+                                elecBillVnd: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            placeholder="VD: 500000"
+                            className="w-full mt-0.5 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-2.5 py-1.5 text-xs outline-none"
+                          />
+                        </label>
+                        <label>
+                          <span className="text-[10px] font-bold text-[#6E5C4A]">
+                            Giá điện nơi ở (đ/kWh)
+                          </span>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            value={home.elecUnitPrice || ''}
+                            onChange={(e) =>
+                              updateHome(home.id, {
+                                elecUnitPrice: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            placeholder="VD: 3500"
+                            className="w-full mt-0.5 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-2.5 py-1.5 text-xs outline-none"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <label>
+                          <span className="text-[10px] font-bold text-[#6E5C4A]">
+                            Tiền nước/tháng (đ, tùy chọn)
+                          </span>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            value={home.waterBillVnd || ''}
+                            onChange={(e) =>
+                              updateHome(home.id, {
+                                waterBillVnd: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            placeholder="VD: 70000"
+                            className="w-full mt-0.5 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-2.5 py-1.5 text-xs outline-none"
+                          />
+                        </label>
+                        <label>
+                          <span className="text-[10px] font-bold text-[#6E5C4A]">
+                            Giá nước nơi ở (đ/m³)
+                          </span>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            value={home.waterUnitPrice || ''}
+                            onChange={(e) =>
+                              updateHome(home.id, {
+                                waterUnitPrice: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            placeholder="VD: 3500"
+                            className="w-full mt-0.5 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-2.5 py-1.5 text-xs outline-none"
+                          />
+                        </label>
+                      </div>
+
+                      {(missingElecPrice || missingWaterPrice) && (
+                        <p className="text-[10px] text-[#B05B3A] font-bold">
+                          ⚠️ Nhập thêm đơn giá {missingElecPrice ? 'điện' : ''}
+                          {missingElecPrice && missingWaterPrice ? ' & ' : ''}
+                          {missingWaterPrice ? 'nước' : ''} tại nơi sống để quy đổi chính xác.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      <label>
+                        <span className="text-[10px] font-bold text-[#6E5C4A]">
+                          Điện tiêu thụ (kWh/tháng)
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="1"
+                          value={home.kwhPerMonth || ''}
+                          onChange={(e) =>
+                            updateHome(home.id, {
+                              kwhPerMonth: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          placeholder="VD: 250"
+                          className="w-full mt-0.5 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-2.5 py-1.5 text-xs outline-none"
+                        />
+                      </label>
+                      <label>
+                        <span className="text-[10px] font-bold text-[#6E5C4A]">
+                          Nước sạch (m³/tháng, tùy chọn)
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.5"
+                          value={home.waterM3PerMonth || ''}
+                          onChange={(e) =>
+                            updateHome(home.id, {
+                              waterM3PerMonth: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          placeholder="VD: 15"
+                          className="w-full mt-0.5 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-2.5 py-1.5 text-xs outline-none"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {/* Số thành viên & tỷ lệ ngày ở (chỉ hiện ngày ở khi có nhiều nhà) */}
+                  <div className={`grid gap-2 ${homesDraft.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                    <label>
+                      <span className="text-[10px] font-bold text-[#6E5C4A]">
+                        Số người ở chung (n)
+                      </span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="1"
+                        step="1"
+                        value={home.members || ''}
+                        onChange={(e) =>
+                          updateHome(home.id, {
+                            members: Math.max(1, Math.round(Number(e.target.value) || 1)),
+                          })
+                        }
+                        placeholder="1"
+                        className="w-full mt-0.5 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-2.5 py-1.5 text-xs outline-none"
+                      />
+                    </label>
+
+                    {homesDraft.length > 1 && (
+                      <label>
+                        <span className="text-[10px] font-bold text-[#6E5C4A]">
+                          Tỷ lệ ngày ở (vd: 5 và 2)
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.5"
+                          value={home.daysWeight || ''}
+                          onChange={(e) =>
+                            updateHome(home.id, {
+                              daysWeight: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          placeholder="1"
+                          className="w-full mt-0.5 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-2.5 py-1.5 text-xs outline-none"
+                        />
+                      </label>
+                    )}
+                  </div>
+
+                  <p className="text-[10px] text-[#6E5C4A]">
+                    Quy đổi: <b>{resolved.kwhPerMonth.toFixed(1)} kWh</b> ·{' '}
+                    <b>{resolved.waterM3PerMonth.toFixed(1)} m³</b>/tháng →{' '}
+                    <b>{resolved.dailyKgPerPerson.toFixed(2)} kg CO₂/người/ngày</b>
+                  </p>
+                </div>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={addHome}
+              className="btn-sketch w-full bg-[#D9E8F5] text-xs font-bold py-1.5 flex items-center justify-center gap-1"
+            >
+              <Plus size={14} /> Thêm nơi ở khác (tự chia theo tỷ lệ ngày ở)
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSaveHomes}
+              className="btn-sketch w-full bg-[#A7D58A] font-hand font-bold text-lg py-2"
+            >
+              Lưu & áp dụng cả tháng (~{utilityPreviewDailyKg.toFixed(2)} kg CO₂/ngày)
+            </button>
+          </div>
         )}
+      </section>
+
+      {/* Meal tracking moved to HealthPage */}
+      <section className="card-paper bg-[#FFF9EC] p-3.5 flex items-start gap-2.5 text-xs">
+        <UtensilsCrossed size={20} className="text-[#7FB069] shrink-0 mt-0.5" />
+        <div>
+          <p className="font-bold text-[#4A3F35]">
+            Mục Ăn uống đã chuyển sang tab Ăn uống & Sức khỏe
+          </p>
+          <p className="text-[11px] text-[#6E5C4A] mt-0.5 leading-relaxed">
+            Ghi bữa ăn bên tab <b>Sức khỏe</b> để theo dõi dinh dưỡng & gợi ý theo BMI — lượng CO₂
+            bữa ăn vẫn tự động cộng ngầm vào Ví Xám tại đây!
+          </p>
+        </div>
       </section>
 
       {/* History card */}
@@ -464,9 +783,9 @@ export default function WalletPage() {
         <div className="flex items-center gap-3">
           <History size={24} className="text-[#B07B3A]" />
           <div>
-            <p className="font-hand text-lg font-bold text-[#4A3F35]">Lịch sử 3 tháng</p>
+            <p className="font-hand text-lg font-bold text-[#4A3F35]">Lịch sử 1 năm</p>
             <p className="text-[11px] text-[#8B7B6B]">
-              Xem lại 90 ngày phát thải trong Ví Xám
+              Xem lại 365 ngày & thống kê 12 tháng phát thải
             </p>
           </div>
         </div>
@@ -588,44 +907,64 @@ export default function WalletPage() {
 function TodayLogSection({
   record,
   onDelete,
+  onEditUtility,
 }: {
   record: DayRecord;
   onDelete: (id: string, kg: number) => void;
+  onEditUtility: () => void;
 }) {
   return (
     <section className="card-paper p-4">
       <h2 className="font-hand text-xl font-bold mb-2">📝 Nhật ký trong ngày</h2>
       {record.entries.length === 0 ? (
         <p className="text-xs text-[#8B7B6B] text-center py-2">
-          Chưa có mục nào — thêm quãng đường, bữa ăn hoặc điện nhé!
+          Chưa có mục nào — thêm quãng đường, hóa đơn điện nước hoặc bữa ăn (bên Sức khỏe) nhé!
         </p>
       ) : (
         <ul className="space-y-1.5 max-h-56 overflow-y-auto nice-scroll">
           {record.entries.map((e) => (
             <li
               key={e.id}
-              className="text-xs bg-[#FFF3DC] border-2 border-[#4A3F35] rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2"
+              className={`text-xs border-2 border-[#4A3F35] rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 ${
+                e.isUtilityBase ? 'bg-[#E8F5DF]' : 'bg-[#FFF3DC]'
+              }`}
             >
               <div>
                 <p className="font-bold">
-                  {e.kind === 'travel' ? '🚲' : e.kind === 'meal' ? '🍽️' : '🔌'}{' '}
+                  {e.isUtilityBase
+                    ? '🏠'
+                    : e.kind === 'travel'
+                      ? '🚲'
+                      : e.kind === 'meal'
+                        ? '🍽️'
+                        : '🔌'}{' '}
                   {e.detail}
                 </p>
                 <p className="text-[10px] text-[#8B7B6B]">
-                  {e.label} · {e.co2Kg.toFixed(2)}kg CO2 ·{' '}
-                  {new Date(e.createdAt).toLocaleTimeString('vi-VN', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
+                  {e.label} · {e.co2Kg.toFixed(2)}kg CO2
+                  {!e.isUtilityBase &&
+                    ` · ${new Date(e.createdAt).toLocaleTimeString('vi-VN', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}`}
                 </p>
               </div>
-              <button
-                onClick={() => onDelete(e.id, e.co2Kg)}
-                className="text-[#B05B3A] opacity-60 hover:opacity-100 shrink-0"
-                aria-label="Xóa"
-              >
-                <Trash2 size={15} />
-              </button>
+              {e.isUtilityBase ? (
+                <button
+                  onClick={onEditUtility}
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FFF9EC] border border-[#4A3F35] shrink-0"
+                >
+                  Sửa
+                </button>
+              ) : (
+                <button
+                  onClick={() => onDelete(e.id, e.co2Kg)}
+                  className="text-[#B05B3A] opacity-60 hover:opacity-100 shrink-0"
+                  aria-label="Xóa"
+                >
+                  <Trash2 size={15} />
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -634,12 +973,18 @@ function TodayLogSection({
   );
 }
 
-type RangeFilter = 7 | 30 | 90;
+type RangeFilter = 7 | 30 | 90 | 'year';
 
 function HistoryModal({ onClose }: { onClose: () => void }) {
   const [filter, setFilter] = useState<RangeFilter>(7);
   const [detailDay, setDetailDay] = useState<DayRecord | null>(null);
-  const records = useMemo(() => getRange(filter), [filter]);
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+
+  const records = useMemo(
+    () => getRange(filter === 'year' ? 365 : filter),
+    [filter],
+  );
+  const monthlyData: MonthSummary[] = useMemo(() => getMonthlySummary(12), []);
 
   const totals = useMemo(() => {
     const sum = records.reduce((s, r) => s + r.totalCo2, 0);
@@ -652,31 +997,50 @@ function HistoryModal({ onClose }: { onClose: () => void }) {
   }, [records]);
 
   const maxVal = Math.max(DAILY_LIMIT_KG * 1.2, ...records.map((r) => r.totalCo2));
+  const monthMaxVal = Math.max(DAILY_LIMIT_KG * 1.2, ...monthlyData.map((m) => m.avgCo2));
+
+  const selectedMonthDays = useMemo(() => {
+    if (!selectedMonth) return [];
+    return records
+      .filter((r) => r.day.startsWith(selectedMonth) && r.totalCo2 > 0)
+      .slice()
+      .reverse();
+  }, [records, selectedMonth]);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-3">
       <div className="card-paper bg-[#FFF9EC] w-full max-w-md max-h-[85vh] overflow-hidden flex flex-col animate-pop-in">
         <div className="flex items-center justify-between p-3 border-b-2 border-[#4A3F35]">
           <h2 className="font-hand text-xl font-bold flex items-center gap-2">
-            <History size={20} /> Lịch sử 3 tháng
+            <History size={20} /> Lịch sử 1 năm
           </h2>
           <button onClick={onClose} aria-label="Đóng">
             <X size={22} className="text-[#4A3F35]" />
           </button>
         </div>
 
-        <div className="flex gap-2 px-3 pt-3">
-          {([7, 30, 90] as RangeFilter[]).map((r) => (
+        <div className="flex gap-1.5 px-3 pt-3">
+          {(
+            [
+              { id: 7, label: '7 ngày' },
+              { id: 30, label: '30 ngày' },
+              { id: 90, label: '90 ngày' },
+              { id: 'year', label: '1 năm' },
+            ] as { id: RangeFilter; label: string }[]
+          ).map((r) => (
             <button
-              key={r}
-              onClick={() => setFilter(r)}
+              key={String(r.id)}
+              onClick={() => {
+                setFilter(r.id);
+                setSelectedMonth(null);
+              }}
               className={`flex-1 font-hand text-sm font-bold py-1.5 rounded-full border-2 border-[#4A3F35] transition-all ${
-                filter === r
+                filter === r.id
                   ? 'bg-[#F5C97B] shadow-[2px_2px_0_rgba(74,63,53,0.9)]'
                   : 'bg-[#FFF3DC] opacity-70'
               }`}
             >
-              {r === 7 ? '7 ngày qua' : r === 30 ? '30 ngày qua' : '3 tháng (90 ngày)'}
+              {r.label}
             </button>
           ))}
         </div>
@@ -697,86 +1061,225 @@ function HistoryModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          <div className="rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] p-3">
-            <p className="text-[11px] font-bold text-[#6E5C4A] mb-2">
-              Biểu đồ Ví Xám theo ngày (đường ngang = hạn mức 5,5kg)
-            </p>
-            <div className="relative h-36 flex items-end gap-[2px]">
-              <div
-                className="absolute left-0 right-0 border-t-2 border-dashed border-[#E86A5B] z-10"
-                style={{ bottom: `${(DAILY_LIMIT_KG / maxVal) * 100}%` }}
-              >
-                <span className="absolute -top-4 right-0 text-[9px] font-bold text-[#E86A5B]">
-                  5,5kg
-                </span>
-              </div>
-              {records.map((r) => {
-                const h = (r.totalCo2 / maxVal) * 100;
-                const over = r.totalCo2 > DAILY_LIMIT_KG;
-                return (
-                  <button
-                    key={r.day}
-                    onClick={() => setDetailDay(r)}
-                    className="flex-1 min-w-0 flex flex-col justify-end h-full group"
-                    title={`${r.day}: ${r.totalCo2.toFixed(2)}kg`}
+          {filter === 'year' ? (
+            <>
+              <div className="rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] p-3">
+                <p className="text-[11px] font-bold text-[#6E5C4A] mb-2">
+                  TB kg CO₂/ngày qua 12 tháng (đường ngang = 5,5kg)
+                </p>
+                <div className="relative h-36 flex items-end gap-1">
+                  <div
+                    className="absolute left-0 right-0 border-t-2 border-dashed border-[#E86A5B] z-10"
+                    style={{ bottom: `${(DAILY_LIMIT_KG / monthMaxVal) * 100}%` }}
                   >
-                    <div
-                      className={`w-full rounded-t transition-all group-hover:opacity-80 ${
-                        r.totalCo2 === 0
-                          ? 'bg-[#EFE6D2]'
-                          : over
-                            ? r.totalCo2 > DAILY_LIMIT_KG * 1.3
-                              ? 'bg-[#E8705B]'
-                              : 'bg-[#F5A05B]'
-                            : 'bg-[#A7D58A]'
-                      }`}
-                      style={{ height: `${Math.max(3, h)}%` }}
-                    />
-                  </button>
-                );
-              })}
-            </div>
-            <div className="flex justify-between text-[9px] text-[#8B7B6B] mt-1">
-              <span>{records[0]?.day.slice(5)}</span>
-              <span>{records[records.length - 1]?.day.slice(5)}</span>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <p className="text-xs font-bold text-[#6E5C4A]">
-              Bấm vào từng ngày để xem chi tiết:
-            </p>
-            {records
-              .slice()
-              .reverse()
-              .filter((r) => r.totalCo2 > 0)
-              .slice(0, 30)
-              .map((r) => (
-                <button
-                  key={r.day}
-                  onClick={() => setDetailDay(r)}
-                  className="w-full text-left text-xs bg-[#FFF3DC] border-2 border-[#4A3F35] rounded-xl px-2.5 py-2 flex items-center justify-between hover:bg-[#FCE8B8] transition-colors"
-                >
-                  <span className="font-bold">
-                    {new Date(r.day + 'T00:00:00').toLocaleDateString('vi-VN', {
-                      day: '2-digit',
-                      month: '2-digit',
-                    })}
-                    {r.day === today() && ' (hôm nay)'}
-                  </span>
-                  <span className="flex items-center gap-2">
-                    <span
-                      className={`font-hand font-bold ${
-                        r.totalCo2 > DAILY_LIMIT_KG ? 'text-[#E86A5B]' : 'text-[#4A7B3A]'
-                      }`}
-                    >
-                      {r.totalCo2.toFixed(2)} kg
+                    <span className="absolute -top-4 right-0 text-[9px] font-bold text-[#E86A5B]">
+                      5,5kg
                     </span>
-                    {r.totalCo2 > DAILY_LIMIT_KG && <span>⚠️</span>}
-                  </span>
-                </button>
-              ))}
-          </div>
+                  </div>
+                  {monthlyData.map((m) => {
+                    const h = (m.avgCo2 / monthMaxVal) * 100;
+                    const over = m.avgCo2 > DAILY_LIMIT_KG;
+                    const isSelected = selectedMonth === m.month;
+                    return (
+                      <button
+                        key={m.month}
+                        onClick={() => setSelectedMonth(isSelected ? null : m.month)}
+                        className="flex-1 min-w-0 flex flex-col justify-end h-full group"
+                        title={`${formatMonthLabel(m.month)}: TB ${m.avgCo2.toFixed(2)}kg/ngày (${m.daysLogged} ngày)`}
+                      >
+                        <div
+                          className={`w-full rounded-t transition-all ${
+                            isSelected ? 'ring-2 ring-[#4A3F35]' : ''
+                          } ${
+                            m.daysLogged === 0
+                              ? 'bg-[#EFE6D2]'
+                              : over
+                                ? 'bg-[#E8705B]'
+                                : 'bg-[#A7D58A]'
+                          }`}
+                          style={{ height: `${Math.max(4, h)}%` }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex justify-between text-[9px] text-[#8B7B6B] mt-1">
+                  {monthlyData.map((m) => (
+                    <span key={m.month} className="flex-1 text-center">
+                      {m.month.slice(5)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-xs font-bold text-[#6E5C4A]">
+                  Bấm vào từng tháng để xem chi tiết ngày:
+                </p>
+                {monthlyData
+                  .slice()
+                  .reverse()
+                  .map((m) => {
+                    const isOpen = selectedMonth === m.month;
+                    return (
+                      <div key={m.month} className="space-y-1">
+                        <button
+                          onClick={() => setSelectedMonth(isOpen ? null : m.month)}
+                          className={`w-full text-left text-xs border-2 border-[#4A3F35] rounded-xl px-2.5 py-2 transition-colors ${
+                            isOpen ? 'bg-[#FCE8B8]' : 'bg-[#FFF3DC] hover:bg-[#FCE8B8]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold">
+                              {formatMonthLabel(m.month)}{' '}
+                              <span className="text-[10px] font-normal text-[#6E5C4A]">
+                                ({m.daysLogged} ngày ghi)
+                              </span>
+                            </span>
+                            <span
+                              className={`font-hand font-bold ${
+                                m.daysLogged === 0
+                                  ? 'text-[#8B7B6B]'
+                                  : m.avgCo2 > DAILY_LIMIT_KG
+                                    ? 'text-[#E86A5B]'
+                                    : 'text-[#4A7B3A]'
+                              }`}
+                            >
+                              {m.daysLogged > 0 ? `TB ${m.avgCo2.toFixed(2)} kg/ngày` : 'Chưa có'}
+                            </span>
+                          </div>
+                          {m.utilitySnapshot && m.utilitySnapshot.dailyKgPerPerson > 0 && (
+                            <p className="text-[10px] text-[#4A7B3A] mt-0.5">
+                              🏠 Nền điện/nước đã chốt: {m.utilitySnapshot.dailyKgPerPerson.toFixed(2)} kg/ngày (
+                              {m.utilitySnapshot.kwhPerPersonPerMonth} kWh ·{' '}
+                              {m.utilitySnapshot.waterM3PerPersonPerMonth} m³ ·{' '}
+                              {formatModesUsed(m.utilitySnapshot.modesUsed)})
+                            </p>
+                          )}
+                        </button>
+
+                        {isOpen && (
+                          <div className="pl-2 space-y-1">
+                            {selectedMonthDays.length === 0 ? (
+                              <p className="text-[11px] text-[#8B7B6B] italic py-1 pl-1">
+                                Không có dữ liệu từng ngày trong tháng này.
+                              </p>
+                            ) : (
+                              selectedMonthDays.map((r) => (
+                                <button
+                                  key={r.day}
+                                  onClick={() => setDetailDay(r)}
+                                  className="w-full text-left text-[11px] bg-[#FFFDF6] border border-[#4A3F35] rounded-lg px-2.5 py-1.5 flex items-center justify-between hover:bg-[#FCE8B8]"
+                                >
+                                  <span className="font-bold">
+                                    {new Date(r.day + 'T00:00:00').toLocaleDateString('vi-VN', {
+                                      day: '2-digit',
+                                      month: '2-digit',
+                                      year: 'numeric',
+                                    })}
+                                    {r.day === today() && ' (hôm nay)'}
+                                  </span>
+                                  <span
+                                    className={`font-bold ${
+                                      r.totalCo2 > DAILY_LIMIT_KG ? 'text-[#E86A5B]' : 'text-[#4A7B3A]'
+                                    }`}
+                                  >
+                                    {r.totalCo2.toFixed(2)} kg {r.totalCo2 > DAILY_LIMIT_KG ? '⚠️' : ''}
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] p-3">
+                <p className="text-[11px] font-bold text-[#6E5C4A] mb-2">
+                  Biểu đồ Ví Xám theo ngày (đường ngang = hạn mức 5,5kg)
+                </p>
+                <div className="relative h-36 flex items-end gap-[2px]">
+                  <div
+                    className="absolute left-0 right-0 border-t-2 border-dashed border-[#E86A5B] z-10"
+                    style={{ bottom: `${(DAILY_LIMIT_KG / maxVal) * 100}%` }}
+                  >
+                    <span className="absolute -top-4 right-0 text-[9px] font-bold text-[#E86A5B]">
+                      5,5kg
+                    </span>
+                  </div>
+                  {records.map((r) => {
+                    const h = (r.totalCo2 / maxVal) * 100;
+                    const over = r.totalCo2 > DAILY_LIMIT_KG;
+                    return (
+                      <button
+                        key={r.day}
+                        onClick={() => setDetailDay(r)}
+                        className="flex-1 min-w-0 flex flex-col justify-end h-full group"
+                        title={`${r.day}: ${r.totalCo2.toFixed(2)}kg`}
+                      >
+                        <div
+                          className={`w-full rounded-t transition-all group-hover:opacity-80 ${
+                            r.totalCo2 === 0
+                              ? 'bg-[#EFE6D2]'
+                              : over
+                                ? r.totalCo2 > DAILY_LIMIT_KG * 1.3
+                                  ? 'bg-[#E8705B]'
+                                  : 'bg-[#F5A05B]'
+                                : 'bg-[#A7D58A]'
+                          }`}
+                          style={{ height: `${Math.max(3, h)}%` }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex justify-between text-[9px] text-[#8B7B6B] mt-1">
+                  <span>{records[0]?.day.slice(5)}</span>
+                  <span>{records[records.length - 1]?.day.slice(5)}</span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-xs font-bold text-[#6E5C4A]">
+                  Bấm vào từng ngày để xem chi tiết:
+                </p>
+                {records
+                  .slice()
+                  .reverse()
+                  .filter((r) => r.totalCo2 > 0)
+                  .slice(0, 30)
+                  .map((r) => (
+                    <button
+                      key={r.day}
+                      onClick={() => setDetailDay(r)}
+                      className="w-full text-left text-xs bg-[#FFF3DC] border-2 border-[#4A3F35] rounded-xl px-2.5 py-2 flex items-center justify-between hover:bg-[#FCE8B8] transition-colors"
+                    >
+                      <span className="font-bold">
+                        {new Date(r.day + 'T00:00:00').toLocaleDateString('vi-VN', {
+                          day: '2-digit',
+                          month: '2-digit',
+                        })}
+                        {r.day === today() && ' (hôm nay)'}
+                      </span>
+                      <span className="flex items-center gap-2">
+                        <span
+                          className={`font-hand font-bold ${
+                            r.totalCo2 > DAILY_LIMIT_KG ? 'text-[#E86A5B]' : 'text-[#4A7B3A]'
+                          }`}
+                        >
+                          {r.totalCo2.toFixed(2)} kg
+                        </span>
+                        {r.totalCo2 > DAILY_LIMIT_KG && <span>⚠️</span>}
+                      </span>
+                    </button>
+                  ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -796,6 +1299,7 @@ function HistoryModal({ onClose }: { onClose: () => void }) {
                   weekday: 'long',
                   day: '2-digit',
                   month: '2-digit',
+                  year: 'numeric',
                 })}
               </h3>
               <button onClick={() => setDetailDay(null)} aria-label="Đóng">
@@ -822,8 +1326,14 @@ function DayDetailList({ record }: { record: DayRecord }) {
   const transport: Record<string, number> = {};
   const food: Record<string, number> = {};
   const power: Record<string, number> = {};
+  const utilityBases = record.entries.filter((e) => e.isUtilityBase);
+
   for (const e of record.entries) {
-    const amount = Number(e.label.split('·')[0].replace(/[^\d.]/g, '')) || 0;
+    if (e.isUtilityBase) continue;
+    const amount =
+      typeof e.qty === 'number'
+        ? e.qty
+        : Number(e.label.split('·')[0].replace(/[^\d.]/g, '')) || 0;
     if (e.kind === 'travel') transport[e.detail] = (transport[e.detail] ?? 0) + amount;
     else if (e.kind === 'meal') food[e.detail] = (food[e.detail] ?? 0) + amount;
     else power[e.detail] = (power[e.detail] ?? 0) + amount;
@@ -831,6 +1341,18 @@ function DayDetailList({ record }: { record: DayRecord }) {
 
   return (
     <div className="space-y-2 text-xs">
+      {utilityBases.length > 0 && (
+        <div>
+          <p className="font-bold text-[#6E5C4A] mb-1">🏠 Nền điện & nước:</p>
+          <ul className="space-y-0.5 pl-2">
+            {utilityBases.map((u) => (
+              <li key={u.id}>
+                - {u.detail}: {u.co2Kg.toFixed(2)} kg CO₂/ngày
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {Object.keys(transport).length > 0 && (
         <div>
           <p className="font-bold text-[#6E5C4A] mb-1">🚲 Đã đi:</p>
@@ -849,7 +1371,7 @@ function DayDetailList({ record }: { record: DayRecord }) {
           <ul className="space-y-0.5 pl-2">
             {Object.entries(food).map(([k, v]) => (
               <li key={k}>
-                - {k}: {v.toFixed(0)} lạng
+                - {k}: {v.toFixed(1)} lạng
               </li>
             ))}
           </ul>
@@ -875,16 +1397,16 @@ function DayDetailList({ record }: { record: DayRecord }) {
 }
 
 function RouteSuggestion({ co2Today }: { co2Today: number }) {
-  const gascar = TRANSPORT_BY_ID['gascar'];
+  const motorbike = TRANSPORT_BY_ID['motorbike'];
   const ebus = TRANSPORT_BY_ID['ebus'];
 
   const distanceKm = 6;
-  const gasCo2 = (distanceKm * gascar.gramsPerKm) / 1000;
+  const motorCo2 = (distanceKm * motorbike.gramsPerKm) / 1000;
   const ebusCo2 = (distanceKm * ebus.gramsPerKm) / 1000;
 
-  const gasMin = distanceKm * 4.5;
+  const motorMin = distanceKm * 4.5;
   const ebusMin = distanceKm * 6 + 8;
-  const bikeMin = distanceKm * 4.8;
+  const bikeShortMin = 3 * 4.8;
 
   const gasFuelCost = distanceKm * 3200;
   const ebusCost = distanceKm * 1500;
@@ -894,9 +1416,9 @@ function RouteSuggestion({ co2Today }: { co2Today: number }) {
       <div className="grid grid-cols-2 gap-2 text-xs">
         <div className="rounded-xl border-2 border-[#4A3F35] bg-[#FCE8B8] p-2.5">
           <p className="font-bold">🏍️ Xe máy xăng ({distanceKm}km)</p>
-          <p>⏱ ~{gasMin.toFixed(0)} phút</p>
+          <p>⏱ ~{motorMin.toFixed(0)} phút</p>
           <p>💸 ~{gasFuelCost.toLocaleString('vi')}đ xăng</p>
-          <p>💨 {gasCo2.toFixed(2)}kg CO2</p>
+          <p>💨 {motorCo2.toFixed(2)}kg CO2</p>
           <p className="font-bold text-[#B05B3A]">⏰ Kịp giờ: 85%</p>
         </div>
         <div className="rounded-xl border-2 border-[#4A3F35] bg-[#D9F0C5] p-2.5">
@@ -909,13 +1431,13 @@ function RouteSuggestion({ co2Today }: { co2Today: number }) {
       </div>
       <p className="text-xs leading-relaxed">
         Chuyển sang <b>buýt điện</b> cho chặng này bạn tiết kiệm{' '}
-        <b>{(gasCo2 - ebusCo2).toFixed(2)}kg CO2</b> và{' '}
+        <b>{(motorCo2 - ebusCo2).toFixed(2)}kg CO2</b> và{' '}
         <b>{(gasFuelCost - ebusCost).toLocaleString('vi')}đ</b>, nhưng chậm hơn
-        khoảng <b>{(ebusMin - gasMin).toFixed(0)} phút</b> — nhớ xuất phát sớm
+        khoảng <b>{(ebusMin - motorMin).toFixed(0)} phút</b> — nhớ xuất phát sớm
         nhé!
       </p>
       <p className="text-xs leading-relaxed">
-        Nếu quãng đường ngắn dưới 3km, <b>xe đạp</b> chỉ tốn ~{bikeMin.toFixed(0)}{' '}
+        Nếu quãng đường ngắn dưới 3km, <b>xe đạp</b> chỉ tốn ~{bikeShortMin.toFixed(0)}{' '}
         phút/3km, 0đ tiền xe, 0kg CO2, còn rèn sức khỏe nữa!
       </p>
       {co2Today > SOFT_LIMIT_KG && (
