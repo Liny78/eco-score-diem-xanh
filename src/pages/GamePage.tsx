@@ -58,7 +58,7 @@ function formatCountdownMs(ms: number): string {
 }
 
 export default function GamePage() {
-  const { game, profile, saveGame } = useEco();
+  const { game, profile, saveGame, loaded } = useEco();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const [room, setRoom] = useState<RoomKind>('dining');
@@ -69,13 +69,13 @@ export default function GamePage() {
   const [litterCount, setLitterCount] = useState(0);
   const [flashMsg, setFlashMsg] = useState<string | null>(null);
   const [eventBanner, setEventBanner] = useState<string | null>(null);
-  const [quests, setQuests] = useState<QuestProgress>(() =>
-    questsForToday({ ...game, quests: null }),
-  );
+  const [quests, setQuests] = useState<QuestProgress>(() => questsForToday(game));
   const [nowTs, setNowTs] = useState(Date.now());
   const [claimedFlash, setClaimedFlash] = useState<string | null>(null);
   const stateRef = useRef({ ...game, penalty: profile.penaltyActive });
   const questsRef = useRef(quests);
+  const hydratedQuestsRef = useRef(false);
+  const skipQuestSaveRef = useRef(true);
 
   stateRef.current = { ...game, penalty: profile.penaltyActive };
   questsRef.current = quests;
@@ -97,23 +97,36 @@ export default function GamePage() {
     stateRef.current = { ...game, penalty: profile.penaltyActive };
   }, [game, profile.penaltyActive]);
 
+  // Chờ dữ liệu thật tải xong mới nạp lại tiến độ Nhiệm Vụ Ngày
   useEffect(() => {
+    if (!loaded || hydratedQuestsRef.current) return;
+    hydratedQuestsRef.current = true;
+    skipQuestSaveRef.current = true;
+    setQuests(questsForToday(game));
+  }, [loaded, game]);
+
+  useEffect(() => {
+    if (!loaded) return;
     setQuests((q) => {
       if (profile.co2Today > 5.5 || profile.penaltyActive) {
         return q.co2UnderLimit === false ? q : { ...q, co2UnderLimit: false };
       }
       return q.co2UnderLimit === null ? { ...q, co2UnderLimit: true } : q;
     });
-  }, [profile.penaltyActive, profile.co2Today]);
+  }, [loaded, profile.penaltyActive, profile.co2Today]);
 
   useEffect(() => {
-    if (!stateRef.current) return;
+    if (!loaded || !hydratedQuestsRef.current) return;
+    if (skipQuestSaveRef.current) {
+      skipQuestSaveRef.current = false;
+      return;
+    }
     if (JSON.stringify(stateRef.current.quests) !== JSON.stringify(quests)) {
       const next = { ...stateRef.current, quests };
       stateRef.current = next;
       saveGame(next);
     }
-  }, [quests, saveGame]);
+  }, [quests, loaded, saveGame]);
 
   useEffect(() => {
     const t = setInterval(() => setNowTs(Date.now()), 1000);
@@ -192,13 +205,16 @@ export default function GamePage() {
     };
     canvas.addEventListener('pointerdown', onTap);
 
+    let lastEngineServed = 0;
     const interval = setInterval(() => {
       setUncollected(engineRef.current?.countUncollected() ?? 0);
       setLitterCount(engineRef.current?.countLitter() ?? 0);
-      setQuests((q) => {
-        const served = engineRef.current?.servedTotal ?? 0;
-        return served > q.servedCount ? { ...q, servedCount: served } : q;
-      });
+      const served = engineRef.current?.servedTotal ?? 0;
+      const delta = served - lastEngineServed;
+      if (delta > 0) {
+        lastEngineServed = served;
+        setQuests((q) => ({ ...q, servedCount: q.servedCount + delta }));
+      }
     }, 350);
 
     let lastPenaltySpawn = 0;
@@ -440,7 +456,7 @@ export default function GamePage() {
     const lv = game.staffLevels?.[id] ?? 1;
     if (lv >= MAX_STAFF_LEVEL) return false;
     const dueAt = game.staffNextPayAt?.[id] ?? 0;
-    return dueAt > 0 && nowTs >= dueAt;
+    return nowTs >= dueAt;
   }).length;
 
   const questDay = quests.day || today();
@@ -580,20 +596,20 @@ export default function GamePage() {
         </p>
         <ul className="space-y-1 leading-relaxed text-[#6E5C4A]">
           <li>
-            • <strong className="text-[#4A3F35]">Nhận đơn & Nấu 5s:</strong> Khi chưa có Mèo Phục Vụ, hãy{' '}
+            - <strong className="text-[#4A3F35]">Nhận đơn & Nấu 5s:</strong> Khi chưa có Mèo Phục Vụ, hãy{' '}
             <strong>bấm vào lời gọi đơn</strong> trên đầu khách để bếp bắt đầu nấu trong 5 giây.
           </li>
           <li>
-            • <strong className="text-[#4A3F35]">Sang Gian Bếp (▶):</strong> Bấm mũi tên sang phải để vào{' '}
+            - <strong className="text-[#4A3F35]">Sang Gian Bếp (▶):</strong> Bấm mũi tên sang phải để vào{' '}
             <strong>Gian Bếp</strong> mua thêm bếp nấu, sắm <strong>Tủ lạnh</strong> &{' '}
             <strong>Chỗ để đồ</strong>.
           </li>
           <li>
-            • <strong className="text-[#4A3F35]">Dọn rác tìm Tre rơi:</strong> Khách ăn xong có thể làm rơi{' '}
+            - <strong className="text-[#4A3F35]">Dọn rác tìm Tre rơi:</strong> Khách ăn xong có thể làm rơi{' '}
             <strong>vỏ chai, giấy vụn, vỏ chuối</strong> — bấm nhặt hoặc thuê Corgi Dọn Dẹp để tìm thêm Tre rơi!
           </li>
           <li>
-            • <strong className="text-[#4A3F35]">Trả lương nhân viên (7h/lần):</strong> Cứ 7 tiếng trả lương 1 lần
+            - <strong className="text-[#4A3F35]">Trả lương nhân viên (7h/lần):</strong> Cứ 7 tiếng trả lương 1 lần
             (tính bằng nghìn Tre, gấp đôi mỗi kỳ) để nhân viên tăng cấp lên tới <strong>Lv.15</strong>.
           </li>
         </ul>
@@ -750,7 +766,7 @@ export default function GamePage() {
                   );
                 })}
 
-              {/* TAB 2: TRANG BỊ GIAN BẾP (MUA BẾP, NÂNG BẾP, MUA & NÂNG TỦ LẠNH + CHỖ ĐỂ ĐỒ) */}
+              {/* TAB 2: TRANG BỊ GIAN BẾP */}
               {menuTab === 'kitchen' && (() => {
                 const stoveCount = game.stoveCount ?? 1;
                 const nextStoveCost = getNextStoveCost(stoveCount);
@@ -907,7 +923,7 @@ export default function GamePage() {
                   );
                 })}
 
-              {/* TAB 4: NHÂN VIÊN (MỞ KHÓA THEO LEVEL + TRẢ LƯƠNG 7 TIẾNG GẤP ĐÔI THEO NGHÌN TRE, MAX LV.15) */}
+              {/* TAB 4: NHÂN VIÊN */}
               {menuTab === 'staff' && (
                 <>
                   <div className="text-[11px] bg-[#FCE8B8] border-2 border-[#4A3F35] rounded-xl p-2 text-[#4A3F35] leading-relaxed">
@@ -921,7 +937,7 @@ export default function GamePage() {
                     const staffLv = game.staffLevels?.[s.id] ?? 1;
                     const salaryCost = getStaffSalaryCost(staffLv);
                     const nextPayAt = game.staffNextPayAt?.[s.id] ?? 0;
-                    const isDue = hired && staffLv < MAX_STAFF_LEVEL && nextPayAt > 0 && nowTs >= nextPayAt;
+                    const isDue = hired && staffLv < MAX_STAFF_LEVEL && nowTs >= nextPayAt;
 
                     return (
                       <div
