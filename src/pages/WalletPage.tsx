@@ -27,7 +27,7 @@ import {
   SOFT_LIMIT_KG,
   GRID_FACTOR,
   WATER_FACTOR,
-  calcTransportKg,
+  estimateTransportTrip,
   calcDailyUtilityKg,
   resolveHomeUtility,
   createDefaultHome,
@@ -94,7 +94,6 @@ export default function WalletPage() {
   const [nowTs, setNowTs] = useState(Date.now());
   const utilitySectionRef = useRef<HTMLElement>(null);
 
-  // Nạp lại dữ liệu máy khi mở trang hoặc đổi tài khoản
   useEffect(() => {
     seedSampleHistory();
     const initialSnap = getEffectiveUtilitySnapshot(todayStr);
@@ -104,7 +103,6 @@ export default function WalletPage() {
     setTodayEntries(getDay(todayStr));
   }, [account.uid, todayStr]);
 
-  // Chờ EcoContext tải xong mới tự gắn dòng nền điện/nước hôm nay (tránh ghi đè lúc mạng chậm)
   useEffect(() => {
     if (!loaded) return;
     const { record, deltaKg, snapshot } = applyUtilityBaseToDay(todayStr);
@@ -132,51 +130,64 @@ export default function WalletPage() {
   const isActiveTransport = Boolean(selectedTransportMode.showDuration);
   const canShareRide = Boolean(selectedTransportMode.canShare);
 
+  const parsedKm = parseFloat(km) || 0;
+  const parsedMinutes = parseFloat(travelMinutes);
+  const hasTravelMinutes = Number.isFinite(parsedMinutes) && parsedMinutes > 0;
+
   const travelCaloriePreview = useMemo(() => {
-    if (!isActiveTransport) return null;
-    const kmNum = parseFloat(km) || 0;
-    if (kmNum <= 0) return null;
-    const minNum = parseFloat(travelMinutes) || 0;
+    if (!isActiveTransport || parsedKm <= 0) return null;
     const weightKg = getBodyMetrics().weightKg;
     return {
-      ...estimateActiveTravelCalories(kmNum, minNum > 0 ? minNum : undefined, weightKg),
+      ...estimateActiveTravelCalories(
+        parsedKm,
+        hasTravelMinutes ? parsedMinutes : undefined,
+        weightKg,
+      ),
       weightKg,
     };
-  }, [isActiveTransport, km, travelMinutes]);
+  }, [isActiveTransport, parsedKm, hasTravelMinutes, parsedMinutes]);
 
-  const travelCo2Preview = useMemo(() => {
-    if (isActiveTransport) return 0;
-    const kmNum = parseFloat(km) || 0;
-    if (kmNum <= 0) return 0;
-    return calcTransportKg(selectedMode, kmNum, canShareRide ? passengers : 1);
-  }, [isActiveTransport, km, selectedMode, canShareRide, passengers]);
+  const travelTripPreview = useMemo(() => {
+    if (isActiveTransport || parsedKm <= 0) return null;
+    return estimateTransportTrip(
+      selectedMode,
+      parsedKm,
+      canShareRide ? passengers : 1,
+      hasTravelMinutes ? parsedMinutes : undefined,
+    );
+  }, [isActiveTransport, parsedKm, selectedMode, canShareRide, passengers, hasTravelMinutes, parsedMinutes]);
 
   const utilityPreviewDailyKg = useMemo(() => calcDailyUtilityKg(homesDraft), [homesDraft]);
 
   const addTravel = async () => {
-    const kmNum = parseFloat(km);
-    if (!kmNum || kmNum <= 0) {
+    if (!parsedKm || parsedKm <= 0) {
       flash('Hãy nhập số km hợp lệ nhé!');
       return;
     }
     const mode = selectedTransportMode;
-    const minNum = parseFloat(travelMinutes);
-    const hasValidMin = Boolean(mode.showDuration) && Number.isFinite(minNum) && minNum > 0;
     const usedPassengers = mode.canShare ? Math.max(1, Math.round(passengers || 1)) : 1;
-    const kg = Math.round(calcTransportKg(mode.id, kmNum, usedPassengers) * 1000) / 1000;
+    const trip = estimateTransportTrip(
+      mode.id,
+      parsedKm,
+      usedPassengers,
+      hasTravelMinutes ? parsedMinutes : undefined,
+    );
+    const kg = Math.round(trip.co2Kg * 1000) / 1000;
 
-    const labelParts = [`${kmNum}km`];
-    if (hasValidMin) labelParts.push(`${minNum} phút`);
+    const labelParts = [`${parsedKm}km`];
+    if (hasTravelMinutes) labelParts.push(`${parsedMinutes} phút`);
     if (mode.canShare && usedPassengers > 1) labelParts.push(`chia ${usedPassengers} người`);
+    if (!isActiveTransport && trip.trafficStatus === 'jam') labelParts.push('kẹt xe');
+    else if (!isActiveTransport && trip.trafficStatus === 'smooth') labelParts.push('đường thoáng');
 
     await addCo2(kg);
     const updatedDay = addEntry(todayStr, {
       kind: 'travel',
       label: labelParts.join(' · '),
       detail: mode.label,
-      qty: kmNum,
+      qty: parsedKm,
       passengers: mode.canShare ? usedPassengers : undefined,
-      durationMin: hasValidMin ? minNum : undefined,
+      durationMin: hasTravelMinutes ? parsedMinutes : undefined,
       co2Kg: kg,
     });
     setTodayEntries(updatedDay);
@@ -184,8 +195,8 @@ export default function WalletPage() {
     if (mode.gramsPerKm === 0) {
       const latestEntryId = updatedDay.entries[0]?.id;
       const synced = syncTravelCaloriesToHealth({
-        distanceKm: kmNum,
-        durationMinutes: hasValidMin ? minNum : undefined,
+        distanceKm: parsedKm,
+        durationMinutes: hasTravelMinutes ? parsedMinutes : undefined,
         walletEntryId: latestEntryId,
       });
       setKm('');
@@ -199,10 +210,16 @@ export default function WalletPage() {
     setKm('');
     setTravelMinutes('');
     if (mode.canShare) setPassengers(1);
+    const trafficNote =
+      trip.trafficStatus === 'jam'
+        ? ' · kẹt xe'
+        : trip.trafficStatus === 'smooth'
+          ? ' · đường thoáng'
+          : '';
     flash(
       `+${kg.toFixed(2)}kg CO2 vào Ví Xám từ ${mode.label}${
         usedPassengers > 1 ? ` (chia ${usedPassengers} người)` : ''
-      }`,
+      }${trafficNote}`,
     );
   };
 
@@ -248,7 +265,6 @@ export default function WalletPage() {
     flash('Đã xóa mục nhập sai');
   };
 
-  // Đếm ngược tới 00:00 tự động chốt sổ
   const midnight = new Date();
   midnight.setHours(24, 0, 0, 0);
   const msLeft = Math.max(0, midnight.getTime() - nowTs);
@@ -329,7 +345,7 @@ export default function WalletPage() {
         onEditUtility={openUtilityEditor}
       />
 
-      {/* Travel input (đã gộp ô tô điện, thêm chia người đi chung, ẩn phút nếu không đi bộ/đạp xe) */}
+      {/* Travel input (luôn hiện ô thời gian phút để tính kẹt xe / đường thoáng) */}
       <section className="card-paper p-4 space-y-3">
         <h2 className="font-hand text-xl font-bold flex items-center gap-2">
           <Bike size={20} /> Quãng đường hôm nay
@@ -359,7 +375,8 @@ export default function WalletPage() {
           ))}
         </div>
 
-        <div className="flex gap-2 items-center">
+        {/* Hàng 1: Số km + Thời gian (phút, luôn hiện cho mọi loại xe) */}
+        <div className="grid grid-cols-2 gap-2">
           <input
             type="number"
             inputMode="decimal"
@@ -368,53 +385,57 @@ export default function WalletPage() {
             value={km}
             onChange={(e) => setKm(e.target.value)}
             placeholder="Số km..."
-            className={`${
-              isActiveTransport ? 'w-28' : 'flex-1 min-w-0'
-            } rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-3 py-2 text-sm outline-none focus:shadow-[2px_3px_0_rgba(74,63,53,0.9)] transition-shadow`}
+            className="w-full min-w-0 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-3 py-2 text-sm outline-none focus:shadow-[2px_3px_0_rgba(74,63,53,0.9)] transition-shadow"
           />
+          <input
+            type="number"
+            inputMode="numeric"
+            min="0"
+            step="1"
+            value={travelMinutes}
+            onChange={(e) => setTravelMinutes(e.target.value)}
+            placeholder={isActiveTransport ? 'Thời gian (phút)' : 'Phút (tùy chọn)'}
+            className="w-full min-w-0 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-3 py-2 text-sm outline-none focus:shadow-[2px_3px_0_rgba(74,63,53,0.9)] transition-shadow"
+          />
+        </div>
 
-          {isActiveTransport && (
-            <input
-              type="number"
-              inputMode="numeric"
-              min="0"
-              step="1"
-              value={travelMinutes}
-              onChange={(e) => setTravelMinutes(e.target.value)}
-              placeholder="Thời gian (phút)"
-              className="flex-1 min-w-0 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-3 py-2 text-sm outline-none focus:shadow-[2px_3px_0_rgba(74,63,53,0.9)] transition-shadow"
-            />
-          )}
-
+        {/* Hàng 2: Số người trên xe (nếu chia được) + nút Thêm */}
+        <div className="flex items-center gap-2">
           {canShareRide && (
             <div
-              className="flex items-center gap-1 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-1.5 py-1 shrink-0"
+              className="flex items-center justify-between gap-1.5 flex-1 rounded-xl border-2 border-[#4A3F35] bg-[#FFFDF6] px-2.5 py-1.5"
               title="Số người cùng ngồi trên xe"
             >
-              <Users size={13} className="text-[#6E5C4A] ml-0.5" />
-              <button
-                type="button"
-                onClick={() => setPassengers((p) => Math.max(1, p - 1))}
-                className="w-6 h-6 rounded-lg bg-[#FFF3DC] border border-[#4A3F35] flex items-center justify-center"
-                aria-label="Giảm số người"
-              >
-                <Minus size={12} />
-              </button>
-              <span className="w-5 text-center text-xs font-bold">{passengers}</span>
-              <button
-                type="button"
-                onClick={() => setPassengers((p) => Math.min(20, p + 1))}
-                className="w-6 h-6 rounded-lg bg-[#FFF3DC] border border-[#4A3F35] flex items-center justify-center"
-                aria-label="Tăng số người"
-              >
-                <Plus size={12} />
-              </button>
+              <span className="flex items-center gap-1 text-xs font-bold text-[#6E5C4A] whitespace-nowrap">
+                <Users size={13} /> Số người
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPassengers((p) => Math.max(1, p - 1))}
+                  className="w-6 h-6 rounded-lg bg-[#FFF3DC] border border-[#4A3F35] flex items-center justify-center"
+                  aria-label="Giảm số người"
+                >
+                  <Minus size={12} />
+                </button>
+                <span className="w-5 text-center text-sm font-bold">{passengers}</span>
+                <button
+                  type="button"
+                  onClick={() => setPassengers((p) => Math.min(20, p + 1))}
+                  className="w-6 h-6 rounded-lg bg-[#FFF3DC] border border-[#4A3F35] flex items-center justify-center"
+                  aria-label="Tăng số người"
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
             </div>
           )}
 
           <button
             onClick={addTravel}
-            className="btn-sketch bg-[#F5C97B] font-hand font-bold text-base px-4 py-1.5 shrink-0"
+            className={`btn-sketch bg-[#F5C97B] font-hand font-bold text-base py-1.5 ${
+              canShareRide ? 'px-6 shrink-0' : 'w-full'
+            }`}
           >
             Thêm
           </button>
@@ -427,11 +448,36 @@ export default function WalletPage() {
           </p>
         )}
 
-        {!isActiveTransport && travelCo2Preview > 0 && (
-          <p className="text-[11px] text-[#6E5C4A] font-bold text-center">
-            = {travelCo2Preview.toFixed(2)} kg CO₂ của bạn
-            {canShareRide && passengers > 1 ? ` (đã chia đều ${passengers} người trên xe)` : ''}
-          </p>
+        {travelTripPreview && (
+          <div className="text-[11px] text-[#6E5C4A] text-center space-y-0.5">
+            <p className="font-bold">
+              = {travelTripPreview.co2Kg.toFixed(2)} kg CO₂ của bạn
+              {canShareRide && passengers > 1
+                ? ` (đã chia đều ${passengers} người trên xe)`
+                : ''}
+            </p>
+            {hasTravelMinutes && (
+              <p
+                className={`text-[10px] font-bold ${
+                  travelTripPreview.trafficStatus === 'jam'
+                    ? 'text-[#B05B3A]'
+                    : travelTripPreview.trafficStatus === 'smooth'
+                      ? 'text-[#4A7B3A]'
+                      : 'text-[#8B7B6B]'
+                }`}
+              >
+                {travelTripPreview.trafficStatus === 'jam'
+                  ? `🐢 Kẹt xe (~${travelTripPreview.avgSpeedKmh.toFixed(0)} km/h, +${travelTripPreview.extraMinutes} phút nổ máy/điều hòa · +${travelTripPreview.trafficDeltaKg.toFixed(2)} kg/người)`
+                  : travelTripPreview.trafficStatus === 'smooth'
+                    ? `⚡ Đường thoáng (~${travelTripPreview.avgSpeedKmh.toFixed(0)} km/h · giảm ~10% CO₂)`
+                    : (selectedTransportMode.idleGramsPerMin ?? 0) === 0
+                      ? `🛵 ~${travelTripPreview.avgSpeedKmh.toFixed(0)} km/h (xe máy điện không tốn xăng nổ máy chờ)`
+                      : travelTripPreview.trafficDeltaKg > 0.005
+                        ? `🚦 Hơi chậm (~${travelTripPreview.avgSpeedKmh.toFixed(0)} km/h · +${travelTripPreview.trafficDeltaKg.toFixed(2)} kg/người)`
+                        : `🚦 Giao thông bình thường (~${travelTripPreview.avgSpeedKmh.toFixed(0)} km/h)`}
+              </p>
+            )}
+          </div>
         )}
 
         {!isActiveTransport && !canShareRide && (
@@ -470,7 +516,6 @@ export default function WalletPage() {
           </button>
         </div>
 
-        {/* Tóm tắt nền điện/nước hiện tại */}
         <div className="rounded-xl border-2 border-[#4A3F35] bg-[#E8F5DF] px-3 py-2 text-xs flex items-center justify-between gap-2">
           <div>
             <p className="font-bold text-[#2F5E24]">
@@ -534,7 +579,6 @@ export default function WalletPage() {
                     )}
                   </div>
 
-                  {/* Chuyển linh hoạt giữa 2 chế độ nhập */}
                   <div className="grid grid-cols-2 gap-1.5">
                     {(
                       [
@@ -688,7 +732,6 @@ export default function WalletPage() {
                     </div>
                   )}
 
-                  {/* Số thành viên & tỷ lệ ngày ở (chỉ hiện ngày ở khi có nhiều nhà) */}
                   <div className={`grid gap-2 ${homesDraft.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
                     <label>
                       <span className="text-[10px] font-bold text-[#6E5C4A]">
