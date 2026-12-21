@@ -5,18 +5,70 @@ export interface TransportMode {
   gramsPerKm: number;
   /** True nếu được chia đều theo số người đi chung trên chuyến xe (không bật cho xe buýt) */
   canShare?: boolean;
-  /** True nếu hiện thêm ô nhập thời gian (phút) để ghi nhận vận động */
+  /** True nếu đồng bộ thời gian vận động sang Sức khỏe (đi bộ / xe đạp) */
   showDuration?: boolean;
+  /** Tốc độ tham chiếu (km/h) ứng với hệ số gramsPerKm chuẩn */
+  refSpeedKmh?: number;
+  /** Phát thải nổ máy/điều hòa tăng thêm (g CO2/phút) khi kẹt xe (riêng xe buýt đã tính cho 1 khách) */
+  idleGramsPerMin?: number;
 }
 
 export const TRANSPORT_MODES: TransportMode[] = [
   { id: 'walk', label: 'Đi bộ / Xe đạp', emoji: '🚲', gramsPerKm: 0, showDuration: true },
-  { id: 'ebike', label: 'Xe máy điện', emoji: '🛵', gramsPerKm: 18, canShare: true },
-  { id: 'motorbike', label: 'Xe máy xăng', emoji: '🏍️', gramsPerKm: 53, canShare: true },
-  { id: 'ebus', label: 'Xe buýt điện', emoji: '🚎', gramsPerKm: 30, canShare: false },
-  { id: 'dbbus', label: 'Xe buýt dầu', emoji: '🚌', gramsPerKm: 90, canShare: false },
-  { id: 'evcar', label: 'Ô tô điện', emoji: '🚙', gramsPerKm: 95, canShare: true },
-  { id: 'gascar', label: 'Ô tô xăng', emoji: '🚗', gramsPerKm: 185, canShare: true },
+  {
+    id: 'ebike',
+    label: 'Xe máy điện',
+    emoji: '🛵',
+    gramsPerKm: 18,
+    canShare: true,
+    refSpeedKmh: 25,
+    idleGramsPerMin: 0,
+  },
+  {
+    id: 'motorbike',
+    label: 'Xe máy xăng',
+    emoji: '🏍️',
+    gramsPerKm: 53,
+    canShare: true,
+    refSpeedKmh: 30,
+    idleGramsPerMin: 6,
+  },
+  {
+    id: 'ebus',
+    label: 'Xe buýt điện',
+    emoji: '🚎',
+    gramsPerKm: 30,
+    canShare: false,
+    refSpeedKmh: 20,
+    idleGramsPerMin: 1.5,
+  },
+  {
+    id: 'dbbus',
+    label: 'Xe buýt dầu',
+    emoji: '🚌',
+    gramsPerKm: 90,
+    canShare: false,
+    refSpeedKmh: 20,
+    idleGramsPerMin: 4,
+  },
+  {
+    id: 'evcar',
+    label: 'Ô tô điện',
+    emoji: '🚙',
+    gramsPerKm: 95,
+    canShare: true,
+    refSpeedKmh: 30,
+    idleGramsPerMin: 12,
+  },
+  {
+    id: 'gascar',
+    label: 'Ô tô xăng',
+    emoji: '🚗',
+    gramsPerKm: 185,
+    canShare: true,
+    refSpeedKmh: 30,
+    idleGramsPerMin: 25,
+  },
 ];
 
 export const TRANSPORT_BY_ID: Record<string, TransportMode> = {
@@ -31,11 +83,88 @@ export const TRANSPORT_BY_ID: Record<string, TransportMode> = {
   },
 };
 
-export function calcTransportKg(modeId: string, km: number, passengers = 1): number {
+export type TrafficStatus = 'default' | 'smooth' | 'normal' | 'jam';
+
+export interface TransportTripEstimate {
+  co2Kg: number;
+  avgSpeedKmh: number;
+  extraMinutes: number;
+  trafficDeltaKg: number;
+  trafficStatus: TrafficStatus;
+}
+
+/** Tính CO2 chuyến đi theo km, số người trên xe và điều chỉnh thêm nếu có nhập thời gian (phút) */
+export function estimateTransportTrip(
+  modeId: string,
+  km: number,
+  passengers = 1,
+  durationMin?: number,
+): TransportTripEstimate {
   const mode = TRANSPORT_BY_ID[modeId];
-  if (!mode || km <= 0) return 0;
+  if (!mode || !Number.isFinite(km) || km <= 0) {
+    return {
+      co2Kg: 0,
+      avgSpeedKmh: 0,
+      extraMinutes: 0,
+      trafficDeltaKg: 0,
+      trafficStatus: 'default',
+    };
+  }
+
   const divisor = mode.canShare ? Math.max(1, Math.round(passengers || 1)) : 1;
-  return (mode.gramsPerKm * km) / divisor / 1000;
+  const baseGrams = mode.gramsPerKm * km;
+  const baseKg = baseGrams / divisor / 1000;
+
+  const hasDuration = typeof durationMin === 'number' && Number.isFinite(durationMin) && durationMin > 0;
+  const avgSpeedKmh = hasDuration ? km / (durationMin / 60) : 0;
+
+  if (mode.gramsPerKm === 0 || !hasDuration || !mode.refSpeedKmh) {
+    return {
+      co2Kg: baseKg,
+      avgSpeedKmh,
+      extraMinutes: 0,
+      trafficDeltaKg: 0,
+      trafficStatus: 'default',
+    };
+  }
+
+  const expectedMin = (km / mode.refSpeedKmh) * 60;
+  const idlePerMin = mode.idleGramsPerMin ?? 0;
+
+  let totalGrams = baseGrams;
+  let extraMinutes = 0;
+  let trafficStatus: TrafficStatus = 'normal';
+
+  if (durationMin > expectedMin * 1.15 && idlePerMin > 0) {
+    // Chặn tối đa 120 phút kẹt xe để tránh nhập nhầm làm vọt số quá lớn
+    extraMinutes = Math.min(120, Math.round(durationMin - expectedMin));
+    totalGrams = baseGrams + extraMinutes * idlePerMin;
+    trafficStatus = avgSpeedKmh < mode.refSpeedKmh * 0.65 ? 'jam' : 'normal';
+  } else if (idlePerMin > 0 && avgSpeedKmh >= mode.refSpeedKmh * 1.4 && avgSpeedKmh <= 90) {
+    // Đường thoáng chạy đều (≤ 90 km/h) => giảm nhẹ 10% do không phải dừng chờ đèn đỏ
+    totalGrams = baseGrams * 0.9;
+    trafficStatus = 'smooth';
+  } else {
+    trafficStatus = 'normal';
+  }
+
+  const co2Kg = totalGrams / divisor / 1000;
+  return {
+    co2Kg,
+    avgSpeedKmh,
+    extraMinutes,
+    trafficDeltaKg: co2Kg - baseKg,
+    trafficStatus,
+  };
+}
+
+export function calcTransportKg(
+  modeId: string,
+  km: number,
+  passengers = 1,
+  durationMin?: number,
+): number {
+  return estimateTransportTrip(modeId, km, passengers, durationMin).co2Kg;
 }
 
 export type FoodGroup = 'protein' | 'plant_protein' | 'carb' | 'veggie';
