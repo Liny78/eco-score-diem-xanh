@@ -57,6 +57,28 @@ const EMPTY_PROFILE: EcoProfile = {
   gameStars: 0,
 };
 
+const GAME_BACKUP_PREFIX = 'eco_game_backup_';
+
+function readGameBackup(uid: string): GameStateData | null {
+  try {
+    const raw = localStorage.getItem(`${GAME_BACKUP_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return { ...DEFAULT_GAME_STATE, ...(parsed as GameStateData) };
+  } catch {
+    return null;
+  }
+}
+
+function writeGameBackup(uid: string, data: GameStateData): void {
+  try {
+    localStorage.setItem(`${GAME_BACKUP_PREFIX}${uid}`, JSON.stringify(data));
+  } catch {
+    // ignore storage quota / private mode
+  }
+}
+
 function getYesterdayStr(): string {
   const d = new Date(Date.now() + 7 * 60 * 60 * 1000);
   d.setUTCDate(d.getUTCDate() - 1);
@@ -74,7 +96,16 @@ export function EcoProvider({ children }: { children: ReactNode }) {
   const [account, setAccount] = useState<PlayerAccount>(() => getLocalAccount());
   const [loaded, setLoaded] = useState(false);
   const [settlementNotice, setSettlementNotice] = useState<SettlementNotice | null>(null);
+
   const settlingRef = useRef(false);
+  const accountRef = useRef<PlayerAccount>(account);
+  const gameRef = useRef<GameStateData>(DEFAULT_GAME_STATE);
+  const gameReadyRef = useRef(false);
+  const loadedUidRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    accountRef.current = account;
+  }, [account]);
 
   const runMidnightAutoSettle = useCallback(
     async (currentAcc: PlayerAccount): Promise<PlayerAccount> => {
@@ -123,6 +154,7 @@ export function EcoProvider({ children }: { children: ReactNode }) {
           lastSettledDay: todayStr,
         };
 
+        accountRef.current = nextAcc;
         setAccount(nextAcc);
         await syncAccountToCloud(nextAcc);
 
@@ -161,22 +193,46 @@ export function EcoProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  // Tải Quán Ăn riêng theo đúng uid của người dùng
+  // Tải Quán Ăn riêng theo đúng uid — khóa ghi đè nếu tải lỗi hoặc đang load
   const loadGame = useCallback(async (targetUid: string) => {
+    gameReadyRef.current = false;
+    const backup = readGameBackup(targetUid);
+
     try {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('player_profiles')
         .select('game_data')
         .eq('uid', targetUid)
         .maybeSingle();
-      if (data?.game_data) {
-        setGame({ ...DEFAULT_GAME_STATE, ...(data.game_data as GameStateData) });
-        return;
+
+      if (accountRef.current.uid !== targetUid) return;
+
+      if (error) {
+        console.error('Lỗi tải game_data:', error);
+        if (backup) {
+          gameRef.current = backup;
+          setGame(backup);
+        }
+        return; // giữ gameReadyRef = false để không ghi đè dữ liệu trắng lên server
       }
-    } catch {
-      // ignore
+
+      const merged = data?.game_data
+        ? { ...DEFAULT_GAME_STATE, ...(data.game_data as GameStateData) }
+        : (backup ?? DEFAULT_GAME_STATE);
+
+      gameRef.current = merged;
+      setGame(merged);
+      writeGameBackup(targetUid, merged);
+      loadedUidRef.current = targetUid;
+      gameReadyRef.current = true;
+    } catch (err) {
+      if (accountRef.current.uid !== targetUid) return;
+      console.error('Lỗi mạng khi tải game_data:', err);
+      if (backup) {
+        gameRef.current = backup;
+        setGame(backup);
+      }
     }
-    setGame(DEFAULT_GAME_STATE);
   }, []);
 
   // Tải Ví Xám riêng theo đúng (uid, today)
@@ -208,10 +264,13 @@ export function EcoProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     const initialAcc = getLocalAccount();
+    accountRef.current = initialAcc;
     setAccount(initialAcc);
     await Promise.all([loadProfile(initialAcc.uid), loadGame(initialAcc.uid)]);
     const settledAcc = await runMidnightAutoSettle(initialAcc);
-    await syncAccountToCloud(settledAcc);
+    if (settledAcc === initialAcc) {
+      await syncAccountToCloud(settledAcc);
+    }
     setLoaded(true);
   }, [loadProfile, loadGame, runMidnightAutoSettle]);
 
@@ -221,15 +280,16 @@ export function EcoProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const timer = setInterval(() => {
+      const currentAcc = accountRef.current;
       const currentToday = today();
-      if (account.lastSettledDay && account.lastSettledDay !== currentToday) {
-        loadProfile(account.uid)
-          .then(() => runMidnightAutoSettle(account))
+      if (currentAcc.lastSettledDay && currentAcc.lastSettledDay !== currentToday) {
+        loadProfile(currentAcc.uid)
+          .then(() => runMidnightAutoSettle(currentAcc))
           .catch(() => {});
       }
     }, 10000);
     return () => clearInterval(timer);
-  }, [account, loadProfile, runMidnightAutoSettle]);
+  }, [loadProfile, runMidnightAutoSettle]);
 
   const addCo2 = useCallback(
     async (kg: number) => {
@@ -250,30 +310,60 @@ export function EcoProvider({ children }: { children: ReactNode }) {
     [profile.co2Today, account.uid],
   );
 
-  const saveGame = useCallback(
-    async (next: GameStateData) => {
-      setGame(next);
-      setProfile((p) => ({ ...p, gameCoins: next.coins, gameStars: next.stars }));
-      setAccount((prev) => {
-        const updatedAcc: PlayerAccount = {
-          ...prev,
-          gameLevel: next.level || 1,
-          gameCoins: next.coins,
-          gameStars: next.stars,
-        };
-        syncAccountToCloud(updatedAcc, next);
-        return updatedAcc;
-      });
-    },
-    [],
-  );
+  const saveGame = useCallback(async (next: GameStateData) => {
+    // 1. Khóa cứng: chưa tải xong dữ liệu thật từ server thì không cho ghi đè
+    if (!gameReadyRef.current || !loadedUidRef.current) {
+      return;
+    }
+
+    const cleanGame: GameStateData = { ...next };
+    delete (cleanGame as GameStateData & { penalty?: boolean }).penalty;
+
+    // 2. Chặn ghi đè bất thường: đang có tiến trình mà bất ngờ tụt về trắng trơn
+    const prev = gameRef.current;
+    const hadProgress = (prev.level || 1) > 1 || (prev.staff?.length ?? 0) > 0;
+    const looksReset =
+      (cleanGame.level || 1) <= 1 &&
+      (cleanGame.xp || 0) === 0 &&
+      (cleanGame.staff?.length ?? 0) === 0;
+    if (hadProgress && looksReset) {
+      return;
+    }
+
+    gameRef.current = cleanGame;
+    setGame(cleanGame);
+    setProfile((p) => ({ ...p, gameCoins: cleanGame.coins, gameStars: cleanGame.stars }));
+
+    const targetUid = loadedUidRef.current;
+    writeGameBackup(targetUid, cleanGame);
+
+    const updatedAcc: PlayerAccount = {
+      ...accountRef.current,
+      gameLevel: cleanGame.level || 1,
+      gameCoins: cleanGame.coins,
+      gameStars: cleanGame.stars,
+    };
+    accountRef.current = updatedAcc;
+    setAccount(updatedAcc);
+
+    try {
+      await syncAccountToCloud(updatedAcc, cleanGame);
+    } catch (err) {
+      if (!isNetworkError(err)) console.error(err);
+    }
+  }, []);
 
   const updateAccount = useCallback(
     async (next: PlayerAccount, restoredGame?: GameStateData) => {
+      accountRef.current = next;
       setAccount(next);
       if (restoredGame) {
         const mergedGame = { ...DEFAULT_GAME_STATE, ...restoredGame };
+        gameRef.current = mergedGame;
         setGame(mergedGame);
+        writeGameBackup(next.uid, mergedGame);
+        loadedUidRef.current = next.uid;
+        gameReadyRef.current = true;
         await syncAccountToCloud(next, mergedGame);
       } else {
         await loadGame(next.uid);
