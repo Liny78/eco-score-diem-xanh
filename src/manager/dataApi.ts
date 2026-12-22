@@ -1,67 +1,77 @@
 import { supabase } from '@/lib/supabase';
 import type { DataApi } from './dashboard';
 
-// Thay cho server.js: cùng các "đường dẫn" nhưng dữ liệu nằm trong Supabase
+// Bảng quản lý đọc trực tiếp tài khoản nhân viên và hoạt động họ nhập trong app
 async function run(query: PromiseLike<{ data: any; error: { message: string } | null }>) {
   const { data, error } = await query;
   if (error) throw new Error(error.message);
   return data;
 }
 
-async function all(table: string) {
+async function all(table: string, order: string[]) {
   const rows: any[] = [];
   for (let from = 0; ; from += 1000) {
-    const page = await run(supabase.from(table).select('*').order('id').range(from, from + 999));
+    let query = supabase.from(table).select('*');
+    for (const column of order) query = query.order(column);
+    const page = await run(query.range(from, from + 999));
     rows.push(...page);
     if (page.length < 1000) return rows;
   }
 }
 
-const toRow = (emp: number, date: string, e: any) => ({
-  emp_id: emp, date, cat: e.cat, name: e.name, unit: e.unit, q: e.q, co2: e.co2, p: e.p,
-});
+// [nhóm trên bảng quản lý, đơn vị, hệ số trừ điểm]
+const KIND: Record<string, [string, string, number]> = {
+  travel: ['move', 'km', 20],
+  meal: ['food', 'lạng', 10],
+  power: ['energy', 'giờ', 10],
+};
 
-const wipe = () => run(supabase.from('esg_employees').delete().gt('id', 0)); // entries tự xóa theo
+function toEntry(r: any) {
+  const [cat, unit, weight] = KIND[r.kind];
+  const co2 = +Number(r.co2_kg).toFixed(2);
+  const base = String(r.id).startsWith('base-'); // nền điện & nước mỗi ngày
+  return {
+    cat,
+    name: r.detail,
+    unit: base ? 'ngày' : unit,
+    q: base ? 1 : Number(r.qty ?? 0),
+    co2,
+    p: Math.max(0, Math.min(100, Math.round(100 - co2 * weight))),
+  };
+}
 
 export const dataApi: DataApi = async (method, url, body: any) => {
-  const [, , kind, id] = url.split('/');
+  const kind = url.split('/')[2];
   if (kind === 'data') {
-    const [emps, entries] = await Promise.all([all('esg_employees'), all('esg_entries')]);
+    const [profiles, entries] = await Promise.all([
+      all('profiles', ['id']),
+      all('eco_entries', ['user_id', 'id']),
+    ]);
+    const emps = profiles
+      .filter((p) => p.role !== 'manager')
+      .map((p) => ({
+        id: p.id,
+        name: p.full_name || `Chưa đặt tên (${p.id.slice(0, 4)})`,
+        dept: p.department || 'Chưa rõ',
+      }));
     const data: any = {};
     emps.forEach((e) => (data[e.id] = {}));
-    entries.forEach((r) => ((data[r.emp_id] ??= {})[r.date] ??= []).push(r));
+    entries.forEach((r) => {
+      if (data[r.user_id]) (data[r.user_id][r.day] ??= []).push(toEntry(r));
+    });
     return { emps, data };
   }
-  if (kind === 'emps' && method === 'POST')
-    return run(supabase.from('esg_employees').insert({ name: body.name, dept: body.dept }).select().single());
-  if (kind === 'emps') return run(supabase.from('esg_employees').delete().eq('id', Number(id)));
-  if (kind === 'entries' && method === 'POST')
-    return run(supabase.from('esg_entries').insert(toRow(body.emp, body.date, body)));
-  if (kind === 'entries') return run(supabase.from('esg_entries').delete().eq('id', Number(id)));
-  if (kind === 'all') return wipe();
-  if (kind === 'import') {
-    await wipe();
-    for (const e of body.emps) {
-      const saved = await run(
-        supabase.from('esg_employees').insert({ name: e.name, dept: e.dept }).select().single(),
-      );
-      const rows = Object.entries<any[]>(body.data[e.id]).flatMap(([date, list]) =>
-        list.map((x) => toRow(saved.id, date, x)),
-      );
-      await run(supabase.from('esg_entries').insert(rows));
-    }
-    return { ok: true };
-  }
   if (kind === 'suggest') {
-    const rows = await run(
-      supabase.from('esg_entries').select('name,unit,q,co2,p')
-        .eq('emp_id', body.emp).gte('date', body.from).lte('date', body.to),
+    const { data: auth } = await supabase.auth.getSession();
+    const raw = await run(
+      supabase.from('eco_entries').select('*')
+        .eq('user_id', body.emp).gte('day', body.from).lte('day', body.to),
     );
+    const rows = raw.map(toEntry);
     if (!rows.length) return { text: 'Chưa có hoạt động nào trong 7 ngày gần nhất.', source: 'none' };
-    const { data } = await supabase.auth.getSession();
     const res = await fetch('/api/suggest', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth.session?.access_token}` },
       body: JSON.stringify({ rows }),
     });
     if (res.ok) return res.json();
@@ -72,5 +82,5 @@ export const dataApi: DataApi = async (method, url, body: any) => {
       source: 'rule',
     };
   }
-  throw new Error('Yêu cầu không hỗ trợ: ' + url);
+  throw new Error(`Yêu cầu không hỗ trợ: ${method} ${url}`);
 };

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 
@@ -10,7 +10,10 @@ export function useAuth() {
   const [role, setRole] = useState<Role | null>(null);
   const [ready, setReady] = useState(false);
 
+  const latest = useRef(0);
+
   const loadRole = useCallback(async (s: Session | null) => {
+    const request = ++latest.current;
     if (!s) {
       setRole(null);
       return;
@@ -20,6 +23,7 @@ export function useAuth() {
       .select('role')
       .eq('id', s.user.id)
       .maybeSingle();
+    if (request !== latest.current) return; // bỏ kết quả cũ về muộn
     setRole(data?.role === 'manager' ? 'manager' : 'employee');
   }, []);
 
@@ -37,7 +41,12 @@ export function useAuth() {
     return () => sub.subscription.unsubscribe();
   }, [loadRole]);
 
-  const reloadRole = useCallback(() => loadRole(session), [loadRole, session]);
+  // Luôn đọc phiên đăng nhập mới nhất (không dùng session cũ được "chụp lại" trước khi đăng nhập)
+  const reloadRole = useCallback(async () => {
+    const { data } = await supabase.auth.getSession();
+    setSession(data.session);
+    await loadRole(data.session);
+  }, [loadRole]);
 
   return { session, role, ready, reloadRole };
 }

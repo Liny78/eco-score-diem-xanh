@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CloudFog, HeartPulse, Bot, Store, Menu } from 'lucide-react';
 import { EcoProvider } from '@/context/EcoContext';
 import WalletPage from '@/pages/WalletPage';
@@ -9,6 +9,9 @@ import LoginPage from '@/pages/LoginPage';
 import ManagerApp from '@/manager/ManagerApp';
 import MenuDrawer from '@/components/MenuDrawer';
 import { signOutAndReset, useAuth } from '@/lib/auth';
+import { getDay } from '@/lib/history';
+import { pushEntries } from '@/lib/sync';
+import { today } from '@/lib/supabase';
 
 const TABS = [
   { id: 'wallet', label: 'Ví Xám', icon: CloudFog },
@@ -23,6 +26,11 @@ function AppShell() {
   const [tab, setTab] = useState<TabId>('wallet');
   const [menuOpen, setMenuOpen] = useState(false);
   const [pendingBadge, setPendingBadge] = useState(0);
+
+  // Gửi lại hoạt động hôm nay (nhập trước bản cập nhật này hoặc lúc mất mạng)
+  useEffect(() => {
+    void pushEntries(today(), getDay(today()).entries);
+  }, []);
 
   return (
     <>
@@ -93,8 +101,10 @@ function AppShell() {
 // Cổng vào: chưa đăng nhập -> trang đăng nhập; quản lý -> bảng điều khiển; nhân viên -> ứng dụng
 function Gate() {
   const { session, role, ready, reloadRole } = useAuth();
+  // Giữ nguyên trang đăng nhập cho tới khi xử lý xong (kể cả khi đã có phiên đăng nhập)
+  const [authBusy, setAuthBusy] = useState(false);
   if (!ready) return <div className="min-h-screen bg-[#FBF3E2]" />;
-  if (!session) return <LoginPage onDone={reloadRole} />;
+  if (!session || authBusy) return <LoginPage onDone={reloadRole} onBusy={setAuthBusy} />;
   if (role === null) return <div className="min-h-screen bg-[#FBF3E2]" />;
   if (role === 'manager') return <ManagerApp onLogout={signOutAndReset} />;
   return <AppShell />;

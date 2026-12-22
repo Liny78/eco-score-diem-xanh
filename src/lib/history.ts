@@ -9,6 +9,7 @@ import {
   type UtilityMonthlySnapshot,
 } from '@/data/constants';
 import { today } from '@/lib/supabase';
+import { deleteCloudEntry, pushEntries } from '@/lib/sync';
 
 export type EntryKind = 'travel' | 'meal' | 'power';
 
@@ -134,6 +135,7 @@ export function addEntry(day: string, entry: Omit<DayEntry, 'id' | 'createdAt'>)
   rec.totalCo2 = round3(rec.entries.reduce((s, e) => s + e.co2Kg, 0));
   all[day] = rec;
   saveAll(all);
+  void pushEntries(day, [full]);
   return rec;
 }
 
@@ -145,6 +147,7 @@ export function removeEntry(day: string, entryId: string): DayRecord {
   rec.totalCo2 = round3(rec.entries.reduce((s, e) => s + e.co2Kg, 0));
   all[day] = rec;
   saveAll(all);
+  void deleteCloudEntry(entryId);
   return rec;
 }
 
@@ -318,6 +321,7 @@ export function applyUtilityBaseToDay(day = today()): {
     rec.totalCo2 = round3(rec.entries.reduce((s, e) => s + e.co2Kg, 0));
     all[day] = rec;
     saveAll(all);
+    void deleteCloudEntry(existing.id);
     return { record: rec, deltaKg: round3(rec.totalCo2 - prevTotal), snapshot: snap };
   }
 
@@ -348,6 +352,7 @@ export function applyUtilityBaseToDay(day = today()): {
   rec.totalCo2 = round3(rec.entries.reduce((s, e) => s + e.co2Kg, 0));
   all[day] = rec;
   saveAll(all);
+  void pushEntries(day, [baseEntry]);
 
   return { record: rec, deltaKg: round3(rec.totalCo2 - prevTotal), snapshot: snap };
 }
