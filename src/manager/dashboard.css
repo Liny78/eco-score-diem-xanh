@@ -1,0 +1,55 @@
+:host{--navy:#14304a;--green:#1f6b46;--bg:#f3f5f7;--card:#fff;--line:#dce2e8;--ink:#1b2733;--mute:#66788a;--bad:#b3402f}
+*{box-sizing:border-box}
+.app{min-height:100vh;background:var(--bg);color:var(--ink);font-family:Inter,"Segoe UI",system-ui,sans-serif;font-size:15px}
+.top{background:var(--navy);color:#fff;display:flex;justify-content:space-between;align-items:center;padding:12px 24px;flex-wrap:wrap;gap:8px}
+.brand{font-weight:700;letter-spacing:2px;font-size:18px}.brand small{display:block;font-weight:400;letter-spacing:0;font-size:12px;opacity:.75}
+.who{font-size:13px}.who select{margin-left:6px}
+#tabs{background:#fff;border-bottom:1px solid var(--line);display:flex;padding:0 24px;overflow-x:auto}
+#tabs button{background:none;border:0;border-bottom:3px solid transparent;padding:14px 18px;font:inherit;color:var(--mute);cursor:pointer}
+#tabs button.on{color:var(--navy);border-color:var(--green);font-weight:600}
+main{max-width:1100px;margin:0 auto;padding:20px 24px 40px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--mute);margin:0 0 12px;font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:18px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:16px}
+.stat b{display:block;font-size:26px;color:var(--navy)}.stat span{font-size:12px;color:var(--mute);text-transform:uppercase}
+.gauge{text-align:center}.gauge svg{width:100%;max-width:260px}
+.big{font-size:40px;font-weight:700;color:var(--navy);margin-top:-54px}.big small{font-size:16px;color:var(--mute);font-weight:400}
+.ok{color:var(--green);font-weight:600}.no{color:var(--bad);font-weight:600}
+.row{display:flex;align-items:center;gap:10px;margin:9px 0;font-size:14px}.row span:first-child{width:100px;color:var(--mute)}
+.bar{flex:1;height:8px;background:#e6ebef;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--green)}
+.row em{width:42px;text-align:right;font-style:normal}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.cal b{font-size:12px;color:var(--mute);padding:4px}
+.cal button{border:1px solid transparent;background:none;padding:8px 0;border-radius:4px;cursor:pointer;font:inherit}
+.cal button.has{background:#e8f1ec}.cal button.sel{background:var(--green);color:#fff}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
+select,input{width:100%;padding:9px;border:1px solid var(--line);border-radius:4px;font:inherit;background:#fff}
+.who select{width:auto;color:var(--ink)}
+.btn{background:var(--green);color:#fff;border:0;border-radius:4px;padding:10px 16px;font:inherit;cursor:pointer;margin-top:12px}
+.btn.alt{background:#fff;color:var(--navy);border:1px solid var(--line);margin-right:8px}
+.prev{margin-top:10px;font-size:13px;color:var(--mute)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:12px;text-transform:uppercase;color:var(--mute);border-bottom:2px solid var(--line);padding:8px}
+td{padding:8px;border-bottom:1px solid var(--line)}
+.x{background:none;border:0;color:var(--bad);cursor:pointer}
+.chart{display:flex;align-items:flex-end;gap:3px;height:140px;border-bottom:1px solid var(--line)}
+.chart i{flex:1;background:#9cc5ae;min-height:1px}.chart i.t{background:var(--navy)}
+@media(max-width:760px){.cols,.stats{grid-template-columns:1fr}}
+:host{color-scheme:light}
+select option{color:#1b2733;background:#fff}
+.chart button{flex:1;border:0;padding:0;background:#9cc5ae;min-height:2px;cursor:pointer}
+.chart button.t{background:var(--navy)}
+.chart button.sel{outline:2px solid var(--green);background:var(--green)}
+.mt{margin-top:16px}
+.tip{background:#eef5f0;border-left:4px solid var(--green)}
+/* ép màu chữ rõ ràng, tránh bị chế độ tối của trình duyệt làm mất chữ */
+button,select,input,option{color:#1b2733}
+select,input{background-color:#fff;-webkit-text-fill-color:#1b2733;opacity:1}
+.cal button{color:#1b2733;background:#fff;border:1px solid var(--line)}
+.cal button.has{background:#e8f1ec}
+.cal button.fut{color:#4d5f6e;background:#f7f9fa}
+.cal button.sel{background:var(--green);color:#fff;border-color:var(--green)}
+#tabs button{color:#66788a}#tabs button.on{color:#14304a}
+.btn{color:#fff}.btn.alt{color:#14304a}
+.x{color:#b3402f}
