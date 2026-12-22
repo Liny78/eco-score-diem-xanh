@@ -5,7 +5,10 @@ import WalletPage from '@/pages/WalletPage';
 import HealthPage from '@/pages/HealthPage';
 import AssistantPage from '@/pages/AssistantPage';
 import GamePage from '@/pages/GamePage';
+import LoginPage from '@/pages/LoginPage';
+import ManagerApp from '@/manager/ManagerApp';
 import MenuDrawer from '@/components/MenuDrawer';
+import { signOutAndReset, useAuth } from '@/lib/auth';
 
 const TABS = [
   { id: 'wallet', label: 'Ví Xám', icon: CloudFog },
@@ -16,14 +19,20 @@ const TABS = [
 
 type TabId = (typeof TABS)[number]['id'];
 
-export default function App() {
+function AppShell() {
   const [tab, setTab] = useState<TabId>('wallet');
   const [menuOpen, setMenuOpen] = useState(false);
   const [pendingBadge, setPendingBadge] = useState(0);
 
   return (
-    <EcoProvider>
+    <>
       <div className="min-h-screen max-w-md mx-auto flex flex-col bg-[#FBF3E2]">
+        <button
+          onClick={signOutAndReset}
+          className="fixed top-2 right-3 z-50 text-[11px] font-bold text-[#6E5C4A] underline"
+        >
+          Đăng xuất
+        </button>
         <main className="flex-1 pb-24">
           {tab === 'wallet' && <WalletPage />}
           {tab === 'health' && <HealthPage />}
@@ -77,6 +86,24 @@ export default function App() {
           onBadgeChange={setPendingBadge}
         />
       </div>
+    </>
+  );
+}
+
+// Cổng vào: chưa đăng nhập -> trang đăng nhập; quản lý -> bảng điều khiển; nhân viên -> ứng dụng
+function Gate() {
+  const { session, role, ready, reloadRole } = useAuth();
+  if (!ready) return <div className="min-h-screen bg-[#FBF3E2]" />;
+  if (!session) return <LoginPage onDone={reloadRole} />;
+  if (role === null) return <div className="min-h-screen bg-[#FBF3E2]" />;
+  if (role === 'manager') return <ManagerApp onLogout={signOutAndReset} />;
+  return <AppShell />;
+}
+
+export default function App() {
+  return (
+    <EcoProvider>
+      <Gate />
     </EcoProvider>
   );
 }
